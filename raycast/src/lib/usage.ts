@@ -17,8 +17,15 @@ async function readToken(): Promise<string> {
     "Claude Code-credentials",
     "-w",
   ]);
-  const creds = JSON.parse(stdout) as { claudeAiOauth?: { accessToken?: string } };
-  const token = creds.claudeAiOauth?.accessToken;
+  let creds: { claudeAiOauth?: { accessToken?: string } };
+  try {
+    creds = JSON.parse(stdout);
+  } catch {
+    // JSON.parse's message quotes the input, which here is the credential.
+    // Say nothing about the contents.
+    throw new Error("Claude credentials in the Keychain are not in the expected format");
+  }
+  const token = creds?.claudeAiOauth?.accessToken;
   if (!token) throw new Error("No Claude credentials found (is Claude Code logged in?)");
   return token;
 }

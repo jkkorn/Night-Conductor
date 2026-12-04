@@ -57,7 +57,7 @@ if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
 else
     echo "▸ Signing (ad-hoc + hardened runtime — no Developer ID cert found)…"
     # Hardened runtime even when ad-hoc: blocks DYLD_* injection, so another
-    # process can't borrow this app's Accessibility trust (security audit M1).
+    # process can't borrow this app's Keychain access (security audit M1).
     codesign --force --options runtime -s - "$APP_DIR"
 fi
 

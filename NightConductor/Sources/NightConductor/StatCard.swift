@@ -82,7 +82,7 @@ private struct StatCardRow: View {
                         Text(plan).font(.callout).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
-                    Text("\(Int(usage.weekly.utilization.rounded()))%")
+                    Text("\(SafeNumber.int(usage.weekly.utilization))%")
                         .font(.system(.title2, design: .rounded)).bold().monospacedDigit()
                         .foregroundStyle(.white)
                 }
@@ -122,15 +122,33 @@ enum StatCardExporter {
               let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:])
         else { return false }
-        return (try? png.write(to: url)) != nil
+        // Atomic: written beside the target, then renamed over it, so a
+        // symlink planted at the destination is replaced, never followed.
+        return (try? png.write(to: url, options: [.atomic])) != nil
     }
 
     /// Render this week's real usage to ~/Downloads and reveal it.
-    static func share(providers: [ProviderUsage]) {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Downloads/NightConductor-my-ai-week.png")
-        if render(providers: providers, to: url) {
+    static func share(providers: [ProviderUsage], now: Date = Date()) {
+        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        guard let url = uniqueDestination(in: downloads, now: now) else { return }
+        if render(providers: providers, asOf: now, to: url) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
+    }
+
+    /// A timestamped name nothing occupies yet, not even a dangling symlink
+    /// (`attributesOfItem` looks at the link itself, not where it points).
+    static func uniqueDestination(in folder: URL, now: Date,
+                                  fileManager: FileManager = .default) -> URL? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let stem = "NightConductor-my-ai-week-\(formatter.string(from: now))"
+        for attempt in 0..<100 {
+            let name = attempt == 0 ? "\(stem).png" : "\(stem)-\(attempt + 1).png"
+            let url = folder.appendingPathComponent(name)
+            if (try? fileManager.attributesOfItem(atPath: url.path)) == nil { return url }
+        }
+        return nil
     }
 }

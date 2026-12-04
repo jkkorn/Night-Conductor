@@ -48,6 +48,7 @@ final class AppState: ObservableObject {
     func start() {
         loop?.cancel()
         LoginItem.ensureDefaultOnFirstLaunch()
+        LocalHistory.removeLegacyKeysOnce()
         Task { [weak self] in await self?.checkForUpdates() } // notify if a newer release exists
         loop = Task { [weak self] in
             while !Task.isCancelled {

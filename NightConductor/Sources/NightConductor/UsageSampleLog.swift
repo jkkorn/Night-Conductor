@@ -18,7 +18,8 @@ struct UsageSampleLog: Codable, Equatable {
         byProvider[provider.rawValue] ?? []
     }
 
-    func appending(_ sample: UsageSample, for provider: ProviderID) -> UsageSampleLog {
+    func appending(_ reading: UsageSample, for provider: ProviderID) -> UsageSampleLog {
+        let sample = Self.sanitized(reading)
         var list = samples(for: provider)
         if let last = list.last {
             let unchanged = last.percent == sample.percent && last.resetsAt == sample.resetsAt
@@ -40,11 +41,32 @@ struct UsageSampleLog: Codable, Equatable {
         return base.appendingPathComponent("Night Conductor/usage-samples.json")
     }
 
+    /// The file is ours, but anyone can edit it: every percent is clamped
+    /// again on the way in (a hand-written 1e308 would otherwise reach the
+    /// forecast as an infinite rate), unknown providers are dropped, and each
+    /// list is sorted and capped like `appending` keeps it.
     static func load(from url: URL = defaultURL) -> UsageSampleLog {
         guard let data = SafeFile.readAll(url, maxBytes: 4 * 1024 * 1024),
               let log = try? JSONDecoder().decode(UsageSampleLog.self, from: data)
         else { return UsageSampleLog() }
-        return log
+        return log.sanitized()
+    }
+
+    func sanitized() -> UsageSampleLog {
+        var copy = UsageSampleLog()
+        for (key, list) in byProvider where ProviderID(rawValue: key) != nil {
+            let clean = list
+                .filter { $0.at.timeIntervalSince1970.isFinite }
+                .map(Self.sanitized)
+                .sorted { $0.at < $1.at }
+            copy.byProvider[key] = Array(clean.suffix(Self.maxPerProvider))
+        }
+        return copy
+    }
+
+    static func sanitized(_ sample: UsageSample) -> UsageSample {
+        UsageSample(at: sample.at, percent: SafeFile.clampPercent(sample.percent),
+                    resetsAt: sample.resetsAt.flatMap { $0.timeIntervalSince1970.isFinite ? $0 : nil })
     }
 
     func save(to url: URL = defaultURL) throws {

@@ -14,11 +14,6 @@ signature gets a brand new identity on every build:
 
 - **macOS stops warning people.** No "unidentified developer" block and no
   `xattr -dr com.apple.quarantine` dance. People download, unzip, and open.
-- **The Accessibility grant sticks.** The faithful in-app resume (pressing
-  Retry inside Conductor or the Claude app, so the chat stays in sync) needs
-  Accessibility, and macOS ties that grant to the app's identity. Ad-hoc builds
-  lose it on every reinstall; a Developer ID identity is stable, so you grant
-  it once and updates keep it.
 - **The Keychain prompt happens once.** Reading the Claude sign-in is tied to
   the same stable identity, so clicking "Always Allow" actually holds.
 

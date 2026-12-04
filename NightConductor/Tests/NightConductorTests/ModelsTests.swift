@@ -27,13 +27,4 @@ final class ModelsTests: XCTestCase {
         XCTAssertNil(ISO.parse("not a date"))
         XCTAssertNil(ISO.parse(""))
     }
-
-    // The two limit kinds both arrive as 429 but route differently.
-    func testStallKindClassify() {
-        XCTAssertEqual(
-            StallKind.classify("Server is temporarily limiting requests (not your usage limit)"),
-            .transient)
-        XCTAssertEqual(StallKind.classify("You've hit your usage limit · resets 1pm"), .usageLimit)
-        XCTAssertEqual(StallKind.classify("Claude usage limit reached"), .usageLimit)
-    }
 }

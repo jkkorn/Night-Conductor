@@ -56,18 +56,6 @@ enum Main {
             print("Other AI tools without usage data: \(InstalledAITools.detectWithoutUsage())")
             return
         }
-        if args.contains("--scan") {
-            let conductor = (try? ConductorDB.findStalledSessions()) ?? []
-            let claude = ClaudeDesktopDB.findStalledSessions()
-            print("Conductor stalled: \(conductor.count)")
-            for s in conductor { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
-            print("Claude Desktop stalled: \(claude.count)")
-            for s in claude { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
-            let cc = ClaudeCodeDB.findStalledSessions()
-            print("Claude Code (terminal) stalled: \(cc.count)")
-            for s in cc { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
-            return
-        }
         NightConductorApp.main()
     }
 }
@@ -92,7 +80,7 @@ struct NightConductorApp: App {
 /// to the moon when usage display is turned off.
 struct MenuBarLabel: View {
     @ObservedObject var state: AppState
-    @AppStorage("armed") private var armed = true
+    private let armed = true
     @AppStorage("menuBarUsage") private var menuBarUsage = true
 
     var body: some View {

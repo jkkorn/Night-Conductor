@@ -2,9 +2,8 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// Two kinds of good news, each sent once: stalled work resumed after a
-/// reset, and a week that just reset. Permission is requested when the user
-/// turns auto-resume on or from the setup card, never as a launch prompt.
+/// The good-news notification: a week that just reset, sent once. Permission
+/// is asked from settings or the first alert toggle, never as a launch prompt.
 enum Notifications {
     static func requestAuthorizationIfNeeded() {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
@@ -13,20 +12,6 @@ enum Notifications {
             guard settings.authorizationStatus == .notDetermined else { return }
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
-    }
-
-    /// After a run of unattended resumes finishes (nothing left waiting).
-    static func postResumeSummary(count: Int, sampleTitle: String?, backgroundCount: Int = 0) {
-        guard count > 0 else { return }
-        let lead = count == 1
-            ? "Resumed 1 stalled session\(sampleTitle.map { ": \($0)" } ?? ".")"
-            : "Resumed \(count) stalled sessions."
-        // A headless (background) resume lands work in your workspace but never
-        // updates the host app's chat, so point the user at their diffs.
-        let whereToLook = backgroundCount > 0
-            ? " Some ran in the background: check your workspace diffs, not the chat."
-            : ""
-        post(id: "night-conductor.resumed", title: "Back to work", body: lead + whereToLook)
     }
 
     /// "Claude's week reset. You're back to 0% used."

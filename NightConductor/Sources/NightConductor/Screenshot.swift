@@ -126,12 +126,9 @@ enum Screenshotter {
 
     private static func demoState(_ name: String = "default") -> AppState {
         // Per-state knobs so we can audit every visual state as a still.
-        let armed = name != "paused"
         let weekly = name == "high" ? 76.0 : (name == "waiting" ? 100.0 : 29.0)
-        UserDefaults.standard.set(armed, forKey: "armed")
 
         let state = AppState(forScreenshots: true)
-        state.screenshotSetup = name == "blocked" ? "blocked" : (name == "setup" ? "finish" : nil)
         let now = Date()
         state.usage = UsageSnapshot(
             fiveHour: nil, // Claude is weekly-only now
@@ -168,40 +165,6 @@ enum Screenshotter {
             .grok: BurnAssessment(evenPacePercent: 74, runsOutAt: nil, recentRate: nil, usualRate: nil,
                                   isBurningHot: false),
         ]
-        // The real policy, on the demo reading, so the docs say what the app says.
-        state.decision = Policy.shouldResume(usage: state.usage!, config: PolicyConfig(), now: now)
-        let base = [
-            StalledSession(
-                sessionID: "demo-1", claudeSessionID: "demo-1",
-                title: "Refactor onboarding flow", workspacePath: "/ws/myapp/oslo",
-                errorText: "You've hit your session limit · resets 1:30am",
-                stalledAt: now.addingTimeInterval(-40 * 60)
-            ),
-            StalledSession(
-                sessionID: "demo-2", claudeSessionID: "demo-2",
-                title: "Fix paywall A/B variants", workspacePath: "/ws/myapp/dallas",
-                errorText: "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
-                stalledAt: now.addingTimeInterval(-25 * 60)
-            ),
-        ]
-        switch name {
-        case "empty": state.stalled = []
-        case "many":
-            let titles = ["Refactor onboarding flow", "Fix paywall A/B variants",
-                          "Migrate auth to OAuth", "Add dark mode", "Write E2E tests",
-                          "Optimize image pipeline", "Fix flaky CI", "Bump dependencies"]
-            state.stalled = titles.enumerated().map { i, t in
-                StalledSession(
-                    sessionID: "demo-\(i)", claudeSessionID: "demo-\(i)", title: t,
-                    workspacePath: "/ws/myapp/\(["oslo", "dallas", "lima", "cebu"][i % 4])",
-                    errorText: i % 3 == 0
-                        ? "API Error: Server is temporarily limiting requests (not your usage limit)"
-                        : "You've hit your session limit · resets 1:30am",
-                    stalledAt: now
-                )
-            }
-        default: state.stalled = base
-        }
         state.lastTick = now
         return state
     }

@@ -1,15 +1,16 @@
 import Foundation
 
-/// Everything Night Conductor remembers about past resumes, in one place, so
-/// people can wipe it: resumed session titles, the keep-awake and power logs,
-/// and the usage samples behind the burn-rate forecast. Settings and
+/// Everything Night Conductor remembers about past weeks, in one place, so
+/// people can wipe it: the usage samples behind the burn-rate forecast, plus
+/// anything older versions stored about resumes. Settings and
 /// credentials are not touched.
 enum LocalHistory {
-    static let defaultsKeys = ["resumeHistory", "holdLog", "powerLog",
-                               "summaryTitle", "summaryCount", "summaryBackground",
-                               // left behind by the old night-watch versions
-                               "nightCounts", "nightFailures", "nightKey", "pinnedSessions",
-                               "lastSummaryNight"]
+    static let defaultsKeys = [
+        // left behind by the auto-resume versions (1.1.0 and earlier)
+        "resumeHistory", "holdLog", "powerLog", "summaryKeys", "summaryBackgroundKeys", "summaryTitle",
+        "ledgerDay", "ledgerDayTotal", "ledgerCounts", "ledgerFailures", "ledgerLastResumed",
+        "nightCounts", "nightFailures", "nightKey", "pinnedSessions", "lastSummaryNight",
+    ]
 
     static func clearAll(defaults: UserDefaults = .standard,
                          samplesURL: URL = UsageSampleLog.defaultURL,

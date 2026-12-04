@@ -33,15 +33,6 @@ extension Color {
 struct MenuView: View {
     @EnvironmentObject var state: AppState
     @State private var showSettings: Bool
-    @AppStorage("setupDismissed") private var setupDismissed = false
-    // AXIsProcessTrusted() is only re-read on render, so poll while the card is
-    // showing — the checkmark should flip within seconds of granting, matching
-    // the identical pattern in SettingsPane below.
-    @State private var hasAccessibility = UIResumer.hasAccessibilityPermission
-    private let setupPermissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-    @State private var notificationsAllowed = true // assume yes until checked, so the card doesn't flash
-    private let maxStalledRows = 6 // render this many; the rest auto-resume
-
     init(showSettings: Bool = false) {
         _showSettings = State(initialValue: showSettings)
     }
@@ -49,12 +40,10 @@ struct MenuView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Design.l) {
             header
-            setupCard
+            if state.signInExpired { signInNotice }
             usageSection
             ResetsCard(providers: state.providers)
                 .revealOnAppear(index: 4)
-            resumeSection
-                .revealOnAppear(index: 5)
             Divider()
             footer
                 .revealOnAppear(index: 6)
@@ -75,26 +64,6 @@ struct MenuView: View {
             guard !state.isScreenshot else { return }
             Task { await state.refreshUsage(force: !state.usageIsFresh()) }
         }
-        .onReceive(setupPermissionTimer) { _ in
-            hasAccessibility = UIResumer.hasAccessibilityPermission
-            if !state.isScreenshot {
-                Task { notificationsAllowed = await NotificationPermission.isAllowed() }
-            }
-        }
-        .task {
-            guard !state.isScreenshot else { return }
-            notificationsAllowed = await NotificationPermission.isAllowed()
-        }
-    }
-
-    /// Stalled work and what happens to it at the reset.
-    private var resumeSection: some View {
-        VStack(alignment: .leading, spacing: Design.m) {
-            Text("Resume at reset").font(.headline)
-            if !state.stalled.isEmpty || !state.armed { decisionRow }
-            stalledSection
-            lastResumeLine
-        }
     }
 
     // Living night-sky header: a drifting aurora + twinkling starfield, with
@@ -102,7 +71,7 @@ struct MenuView: View {
     // glowing moon (top-right). Each is its own corner so nothing overlaps.
     private var header: some View {
         ZStack(alignment: .topTrailing) {
-            NightSkyView(armed: state.armed)
+            NightSkyView(armed: true)
             // Scrim: darkens the top (moon/toggle) and bottom (wordmark) so
             // white content stays legible even on the bright daytime sky,
             // while the middle keeps the sky's color.
@@ -126,26 +95,7 @@ struct MenuView: View {
                         .contentTransition(.opacity)
                 }
                 Spacer()
-                GlowingMoon(armed: state.armed, size: 24)
-                VStack(alignment: .trailing, spacing: Design.xs) {
-                    Toggle("Auto-resume at reset", isOn: Binding(
-                        get: { state.armed },
-                        // Set directly, no wrapping spring: the old spring animated the
-                        // whole armed-driven header (mesh sky + moon shadows) for 0.35s
-                        // of full re-renders, which made the toggle feel sluggish. The
-                        // sub-views animate their own armed change cheaply.
-                        set: { state.armed = $0 }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(.green)
-                    .help("Resume stalled sessions automatically when your week has room again")
-                    Text(state.armed ? "ON" : "PAUSED")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(state.armed ? Color.green : .white.opacity(0.6))
-                        .contentTransition(.numericText())
-                }
+                GlowingMoon(armed: true, size: 24)
             }
             .padding(.horizontal, Design.l)
             .frame(maxHeight: .infinity, alignment: .center)
@@ -158,253 +108,29 @@ struct MenuView: View {
         )
     }
 
-    /// First-run guidance. The automatic steps show as done for reassurance;
-    /// the one manual step (Accessibility) carries the action. Reuses glassCard
-    /// so it matches the rest of the popover, and hides once Accessibility is
-    /// granted or the user dismisses it.
-    @ViewBuilder
-    private var setupCard: some View {
-        // Demo hook: the offscreen design render forces the card (it is hidden in
-        // real screenshot/doc mode) so both states can be seen and tuned.
-        if let demo = state.screenshotSetup {
-            setupCardBody(blocked: demo == "blocked", blockedCount: 2, armed: true,
-                          launchAtLogin: true, usageReady: true, accessibility: false,
-                          notifications: false, onDismiss: demo == "blocked" ? nil : {})
-        } else {
-            // Claude Desktop (Cowork) resume is Accessibility-only, no fallback, so
-            // a stalled Cowork session with Accessibility off is fully blocked, and
-            // the card re-raises even if dismissed. Conductor sessions fall back to
-            // headless, so they are not blocked, just invisible in chat.
-            let blockedCount = state.stalled.filter { $0.source == .claudeDesktop }.count
-            let blocked = !hasAccessibility && blockedCount > 0
-            if SetupStatus.shouldShow(
-                accessibilityGranted: hasAccessibility, dismissed: setupDismissed,
-                isScreenshot: state.isScreenshot, hasBlockedSessions: blocked,
-                notificationsAllowed: notificationsAllowed
-            ) {
-                setupCardBody(
-                    blocked: blocked, blockedCount: blockedCount, armed: state.armed,
-                    launchAtLogin: LoginItem.isEnabled, usageReady: state.usage != nil,
-                    accessibility: hasAccessibility, notifications: notificationsAllowed,
-                    onDismiss: blocked ? nil : { withAnimation { setupDismissed = true } }
-                )
-            }
-        }
-    }
-
-    /// The card body, values passed explicitly so the offscreen render can show
-    /// both the calm "Finish setup" and the urgent amber "Action needed" states.
-    /// The one manual step (Accessibility) is highlighted as pending so the eye
-    /// lands on the single thing left to do.
-    private func setupCardBody(
-        blocked: Bool, blockedCount: Int, armed: Bool, launchAtLogin: Bool,
-        usageReady: Bool, accessibility: Bool, notifications: Bool, onDismiss: (() -> Void)?
-    ) -> some View {
-        let accent: Color = blocked ? .orange : .indigo
-        return VStack(alignment: .leading, spacing: Design.m) {
-            HStack(spacing: Design.s) {
-                Image(systemName: blocked ? "exclamationmark.triangle.fill" : "sparkles")
-                    .font(.caption).foregroundStyle(accent)
-                Text(blocked ? "Action needed" : "Finish setup")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                if let onDismiss {  // no dismiss while a session is actually blocked
-                    Button(action: onDismiss) { Image(systemName: "xmark").font(.caption) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss")
-                }
-            }
-            if blocked {
-                Text("\(blockedCount) Claude app session\(blockedCount == 1 ? "" : "s") stalled that I can't resume without Accessibility.")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: Design.s) {
-                setupStep(done: armed, "Auto-resume at reset on")
-                setupStep(done: launchAtLogin, "Launches at login")
-                setupStep(done: usageReady, "Reading your usage")
-                setupStep(done: notifications, pending: !notifications,
-                          "Notifications, so budget alerts reach you")
-                setupStep(done: accessibility, pending: !accessibility,
-                          "Accessibility, so resumes show inside the app")
-            }
-            if !blocked && !accessibility {
-                Text("Without Accessibility, resumes still run, just in the background instead of in the app's chat.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: Design.m) {
-                if !notifications {
-                    Button("Allow Notifications") { Task { await NotificationPermission.requestOrOpenSettings() } }
-                        .controlSize(.small).tint(accent)
-                }
-                if !accessibility {
-                    Button("Open Accessibility Settings…") { UIResumer.openAccessibilitySettings() }
-                        .controlSize(.small).tint(accent)
-                }
-            }
-        }
-        .glassCard(tint: blocked ? .orange : nil)
-    }
-
-    private func setupStep(done: Bool, pending: Bool = false, _ label: String) -> some View {
-        HStack(spacing: Design.s) {
-            Image(systemName: done ? "checkmark.circle.fill"
-                                   : (pending ? "circle.dashed" : "circle"))
-                .font(.caption)
-                .foregroundStyle(done ? Color.green : (pending ? Color.orange : Color.secondary))
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(done ? Color.secondary : Color.primary)
-                .strikethrough(done, color: .secondary)
-        }
+    /// Claude Code's sign-in expired, so the Claude reading can't refresh.
+    private var signInNotice: some View {
+        Label("Claude sign-in expired. Open Claude Code to refresh it; until then Claude's numbers are from the last reading.",
+              systemImage: "person.crop.circle.badge.exclamationmark")
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .glassCard(tint: .orange)
     }
 
     /// The next thing that comes back, the one fact worth a glance.
     private var subtitle: String {
-        if let resuming = state.currentlyResuming { return "Resuming: \(resuming)…" }
-        if state.isWorking { return "Checking…" }
         let next = state.providers
             .compactMap { p in p.weekly.resetsAt.map { (p, $0) } }
             .filter { $0.1 > Date() }
             .min { $0.1 < $1.1 }
         guard let (provider, date) = next else {
-            return state.armed ? "Resumes stalled work at your reset" : "Auto-resume paused"
+            return "Reading your usage…"
         }
         return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))"
     }
 
     /// Every AI subscription we can read, one card each (BudgetViews.swift).
     private var usageSection: some View { BudgetsSection() }
-
-    private var decisionRow: some View {
-        HStack(spacing: Design.m) {
-            Image(systemName: decisionIcon)
-                .foregroundStyle(decisionColor)
-                .contentTransition(.symbolEffect(.replace))
-            Text(state.armed ? (state.decision?.reason ?? "Waiting for first check…")
-                             : "Auto-resume is paused. Stalled sessions stay put until you resume them.")
-                .font(.callout)
-                .foregroundStyle(.primary.opacity(0.9))
-                .fixedSize(horizontal: false, vertical: true)   // wrap, never cut off
-                .contentTransition(.opacity)
-        }
-        .glassCard(tint: decisionColor)
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: decisionColor)
-    }
-
-    private var decisionColor: Color {
-        switch state.decision?.state {
-        case .resuming: return .green
-        case .waitingForReset: return .indigo   // calm: the reset is the plan, not a warning
-        case .holding: return .orange
-        case .checking, .none: return .secondary
-        }
-    }
-
-    private var decisionIcon: String {
-        switch state.decision?.state {
-        case .resuming: return "checkmark.circle.fill"
-        case .waitingForReset: return "moon.stars.fill" // resting until the week comes back
-        case .holding: return "pause.circle.fill"
-        case .checking, .none: return "clock"
-        }
-    }
-
-    @ViewBuilder
-    private var stalledSection: some View {
-        if state.stalled.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: Design.m) {
-                Image(systemName: "moon.zzz.fill").foregroundStyle(.secondary)
-                Text("Nothing stalled. If a session hits the limit, it picks back up when the week has room again.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, Design.s)
-        } else {
-            VStack(alignment: .leading, spacing: Design.m) {
-                HStack {
-                    Text("Stalled at the limit").font(.headline)
-                    Spacer()
-                    Text("\(state.stalled.count)")
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.orange)
-                }
-                // Render rows directly (a ScrollView collapses to zero height
-                // in a self-sizing popover). Cap the count; the rest auto-
-                // resume on their own cadence.
-                ForEach(state.stalled.prefix(maxStalledRows)) { session in
-                    stalledRow(session)
-                }
-                if state.stalled.count > maxStalledRows {
-                    Text("+ \(state.stalled.count - maxStalledRows) more, resumed in turn")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 2)
-                }
-                Button {
-                    Task { await state.tick(manual: true) }
-                } label: {
-                    Label(state.isWorking ? "Working…" : "Resume now",
-                          systemImage: state.isWorking ? "hourglass" : "play.fill")
-                        .contentTransition(.opacity)
-                }
-                .buttonStyle(GlowButtonStyle(disabled: state.isWorking))
-                .disabled(state.isWorking)
-                .help("Resumes everything now, ignoring your stop line. Only the real limit can stop it.")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func stalledRow(_ session: StalledSession) -> some View {
-        let accent: Color = session.kind == .transient ? .yellow : .orange
-        HStack(spacing: Design.m) {
-            Image(systemName: session.kind.icon)
-                .font(.title3)
-                .foregroundStyle(accent.gradient)
-            VStack(alignment: .leading, spacing: Design.xs) {
-                Text(session.title).font(.body).lineLimit(1)
-                HStack(spacing: Design.s) {
-                    Text(session.workspaceName)
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(session.source.label)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(.secondary.opacity(0.15), in: Capsule())
-                    Text(session.kind.shortLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(accent.opacity(0.15), in: Capsule())
-                }
-            }
-            Spacer()
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .hoverLift()
-    }
-
-    /// One line of proof that the loop works, from the durable history:
-    /// the last resume and whether it landed in the app's chat. Plus, while
-    /// it's true, that the Mac is being held awake for a reset.
-    @ViewBuilder
-    private var lastResumeLine: some View {
-        let last = ResumeHistory.recent(limit: 1).first
-        VStack(alignment: .leading, spacing: Design.xs) {
-            if PowerManager.isHoldingAwake {
-                Label("Keeping your Mac awake for the reset", systemImage: "bolt.horizontal.fill")
-                    .font(.caption).foregroundStyle(.indigo)
-            }
-            if let last {
-                Text("Last resumed: \(last.title), \(ActivityStamp.stamp(last.date))"
-                     + (last.inConductor ? "" : " (in the background, check the workspace)"))
-                    .font(.caption).foregroundStyle(.tertiary)
-                    .lineLimit(2)
-            }
-        }
-    }
 
     private var footer: some View {
         VStack(spacing: Design.m) {
@@ -567,44 +293,14 @@ struct SettingsPane: View {
     @EnvironmentObject var state: AppState
     @State private var checkingUpdate = false
     @State private var checkedUpToDate = false
-    @AppStorage("weeklyCeiling") private var weeklyCeiling = 90.0
-    @AppStorage("uiResume") private var uiResume = true
     @AppStorage("menuBarUsage") private var menuBarUsage = true
     @AppStorage(AlertSettings.burnHotKey) private var alertBurnHot = true
     @AppStorage(AlertSettings.runOutKey) private var alertRunOut = true
     @AppStorage(AlertSettings.weekResetKey) private var alertWeekReset = true
     @AppStorage(AlertSettings.sensitivityKey) private var alertSensitivity = BurnSensitivity.balanced.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var wakeSpec = PowerManager.scheduledSpec
-    /// Repeating power events already on the Mac that aren't ours (read once
-    /// when settings opens), so scheduling never silently replaces them.
-    @State private var otherRepeating: [String] =
-        PowerManager.scheduledSpec == nil && Bundle.main.bundleURL.pathExtension == "app"
-            ? PowerManager.repeatingEvents() : []
-    // AXIsProcessTrusted() is only re-read on render, so poll while the
-    // pane is open: the warning clears within seconds of granting.
-    @State private var hasAccessibility = UIResumer.hasAccessibilityPermission
-    private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-
-    /// The wake that matches Claude's current reset, if we know the reset.
-    private var currentResetSpec: ResetWatch.WakeSpec? {
-        state.usage?.sevenDay.resetsAt.flatMap { ResetWatch.wakeSpec(for: $0) }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
-            Text("Resume at reset").font(.caption).bold()
-            HStack(spacing: Design.l) {
-                Text("Stop at \(Int(weeklyCeiling))% used")
-                    .font(.caption).frame(width: 118, alignment: .leading)
-                NightSlider(value: $weeklyCeiling, range: 50...100, step: 5,
-                            label: "Weekly stop point", valueText: "\(Int(weeklyCeiling))% used")
-            }
-            Text("Unattended resumes stop here, and never run ahead of the week, so the last \(100 - Int(weeklyCeiling))% stays yours. Resume now ignores this.")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            resetWakeRow
-            Divider()
             Toggle("Show Claude usage in menu bar", isOn: $menuBarUsage)
                 .font(.caption)
                 .toggleStyle(.checkbox)
@@ -648,28 +344,6 @@ struct SettingsPane: View {
                     }
                 }
             Divider()
-            Toggle("Resume inside Conductor", isOn: $uiResume)
-                .font(.caption)
-                .toggleStyle(.checkbox)
-            if uiResume {
-                if hasAccessibility {
-                    Text("Presses Conductor's own Retry button, so the chat stays in sync. Falls back to a headless resume if that fails.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    VStack(alignment: .leading, spacing: Design.s) {
-                        Text("Needs Accessibility access to press Conductor's Retry button.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("Open Accessibility Settings…") {
-                            UIResumer.openAccessibilitySettings()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
             Divider().opacity(0.4)
             HStack {
                 if !state.isScreenshot {  // the offscreen render has no bundle version
@@ -704,56 +378,6 @@ struct SettingsPane: View {
             AboutSection()
         }
         .glassCard()
-        .onReceive(permissionTimer) { _ in
-            hasAccessibility = UIResumer.hasAccessibilityPermission
-        }
     }
 
-    /// Optional weekly firmware wake a few minutes before Claude's reset, for a
-    /// Mac that's asleep then. Honest about drift: a free reset moves the week,
-    /// and then the old wake no longer matches.
-    @ViewBuilder
-    private var resetWakeRow: some View {
-        HStack {
-            Text("Wake for Claude's reset").font(.caption)
-            Spacer()
-            if let wakeSpec {
-                if let current = currentResetSpec, current != wakeSpec {
-                    Button("Update…") { schedule(current) }.controlSize(.small)
-                } else {
-                    Label("scheduled", systemImage: "checkmark.circle.fill")
-                        .font(.caption).foregroundStyle(.green)
-                }
-                Button("Remove") {
-                    if PowerManager.cancelScheduledWake() { self.wakeSpec = nil }
-                }.controlSize(.small)
-            } else if let current = currentResetSpec {
-                Button("Schedule…") { schedule(current) }.controlSize(.small)
-            } else {
-                Text("Waiting for a usage reading").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        Text(wakeExplanation)
-            .font(.caption).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var wakeExplanation: String {
-        var text = "The Mac is kept awake on its own when a reset is near and work is waiting. "
-            + "This also wakes a sleeping Mac a few minutes before Claude's reset, every week. "
-            + "macOS asks for your password each time you change it."
-        if let wakeSpec, let current = currentResetSpec, current != wakeSpec {
-            text = "Claude's reset time changed (a free reset or a clock change moves it), "
-                + "so the scheduled wake no longer matches. Update it. " + text
-        }
-        if wakeSpec == nil, !otherRepeating.isEmpty {
-            text += " Scheduling replaces the repeating power schedule already on this Mac: "
-                + otherRepeating.joined(separator: "; ") + "."
-        }
-        return text
-    }
-
-    private func schedule(_ spec: ResetWatch.WakeSpec) {
-        if PowerManager.scheduleResetWake(spec) { wakeSpec = spec }
-    }
 }

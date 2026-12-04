@@ -20,7 +20,7 @@ struct DialsLook: View {
         VStack(alignment: .leading, spacing: Design.l) {
             Text("NIGHT CONDUCTOR")
                 .font(.system(.footnote, design: .rounded)).fontWeight(.heavy).tracking(0.6)
-            if state.signInExpired { signInCard }
+            if state.claudeReadingIsStale { signInCard }
             HStack(alignment: .top, spacing: Design.s) {
                 ForEach(rows) { Dial(row: $0).frame(maxWidth: .infinity) }
             }

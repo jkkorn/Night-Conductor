@@ -33,7 +33,7 @@ struct AgendaLook: View {
                     }
                 }
             }
-            if state.signInExpired {
+            if state.claudeReadingIsStale {
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
                     Text("!").font(mono).foregroundStyle(Self.amber)
                     Text(SignInNotice.sentence.lowercased()).font(mono).foregroundStyle(Self.amber)

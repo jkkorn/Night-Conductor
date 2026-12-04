@@ -56,6 +56,13 @@ extension AppState {
         plannerRows.filter(\.advice.isActionable).max { Self.rank($0.advice) < Self.rank($1.advice) }
     }
 
+    /// The expired sign-in only matters while Claude's numbers really come
+    /// from that stale reading; a fresher read of Claude's own Usage page
+    /// replaces them.
+    var claudeReadingIsStale: Bool {
+        signInExpired && providers.first { $0.provider == .claude }?.source != "Claude app"
+    }
+
     /// The soonest weekly renewal, for headers.
     var nextRenewal: (provider: ProviderID, date: Date)? {
         providers.compactMap { p in p.weekly.resetsAt.map { (p.provider, $0) } }
@@ -80,7 +87,9 @@ extension AppState {
 enum FreeResetLine {
     static func text(_ row: PlannerRow, now: Date = Date()) -> String {
         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
-            return ResetWatch.freeResetNote(provider: .claude, available: 0)
+            return ClaudeUsagePage.isEnabled
+                ? "Open Claude's Settings, then Usage, once. Night Conductor reads your free resets from that page."
+                : ResetWatch.freeResetNote(provider: .claude, available: 0)
         }
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)

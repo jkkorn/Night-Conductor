@@ -42,7 +42,7 @@ struct LedgerLook: View {
             }
             .padding(.bottom, Design.m)
 
-            if state.signInExpired { signInNotice.padding(.bottom, Design.m) }
+            if state.claudeReadingIsStale { signInNotice.padding(.bottom, Design.m) }
 
             HStack {
                 Text("Account").frame(maxWidth: .infinity, alignment: .leading)

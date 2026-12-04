@@ -169,11 +169,11 @@ final class UntrustedInputTests: XCTestCase {
 
     func testLegacyKeysRemovedOnce() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "nc.tests.legacy.\(UUID())"))
-        LocalHistory.defaultsKeys.forEach { defaults.set("session title", forKey: $0) }
+        LocalHistory.legacyKeys.forEach { defaults.set("session title", forKey: $0) }
         defaults.set(true, forKey: AlertSettings.burnHotKey)
 
         XCTAssertTrue(LocalHistory.removeLegacyKeysOnce(defaults: defaults))
-        LocalHistory.defaultsKeys.forEach { XCTAssertNil(defaults.object(forKey: $0)) }
+        LocalHistory.legacyKeys.forEach { XCTAssertNil(defaults.object(forKey: $0)) }
         XCTAssertTrue(defaults.bool(forKey: AlertSettings.burnHotKey), "settings are left alone")
 
         defaults.set("again", forKey: "resumeHistory")

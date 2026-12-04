@@ -42,6 +42,21 @@ enum Main {
             }
             return
         }
+        if args.contains("--claude-page") {
+            // Proof of the opt-in reader: prints only what it would keep.
+            UserDefaults.standard.set(true, forKey: ClaudeUsagePage.enabledKey)
+            defer { UserDefaults.standard.removeObject(forKey: ClaudeUsagePage.enabledKey) }
+            guard let lines = ClaudeUsagePage.readLines() else {
+                print("Not readable: needs Accessibility and the Claude app running"); return
+            }
+            print("kept \(lines.count) usage-shaped lines")
+            if let page = ClaudeUsagePage.parse(lines, now: Date()) {
+                for r in page.freeResets { print("  \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "?")") }
+            } else {
+                print("  not the Usage page (or it didn't add up)")
+            }
+            return
+        }
         if args.contains("--usage") {
             // Local readers only (no network, no credentials): proof of what
             // the budgets section will show for ChatGPT and Grok.
@@ -96,7 +111,7 @@ struct MenuBarLabel: View {
             let rows = state.providers.map { ($0, state.assessments[$0.provider] ?? .unknown) }
             let urgent = UsageSummary.mostUrgent(rows)
             let shown = urgent ?? claude
-            let reading = MenuBarReading.of(shown, signInExpired: state.signInExpired)
+            let reading = MenuBarReading.of(shown, signInExpired: state.claudeReadingIsStale)
             let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
             // A free reset that will go unused unless you act soon.
             let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }

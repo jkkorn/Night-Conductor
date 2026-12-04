@@ -75,7 +75,7 @@ struct MenuView: View {
         let rows = state.plannerRows
         return VStack(alignment: .leading, spacing: Design.l) {
             header
-            if state.signInExpired { signInNotice }
+            if state.claudeReadingIsStale { signInNotice }
             WeekTimeline(rows: rows).revealOnAppear(index: 1)
             usageSection
             FreeResetsCard(rows: rows).revealOnAppear(index: 4)
@@ -241,6 +241,8 @@ struct SettingsPane: View {
             Text("Look").font(.caption).bold()
             LookPicker()
             Divider()
+            ClaudePageSetting()
+            Divider()
             Toggle("Show Claude usage in menu bar", isOn: $menuBarUsage)
                 .font(.caption)
                 .toggleStyle(.checkbox)
@@ -323,4 +325,31 @@ struct SettingsPane: View {
         .glassCard()
     }
 
+}
+
+/// The opt-in for reading Claude's free resets off its Usage page, with the
+/// privacy terms in plain words right under the switch.
+struct ClaudePageSetting: View {
+    @AppStorage(ClaudeUsagePage.enabledKey) private var enabled = false
+    @State private var trusted = ClaudeUsagePage.isTrusted
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.s) {
+            Toggle("Read Claude's free resets from its Usage page", isOn: $enabled)
+                .font(.caption).toggleStyle(.checkbox)
+                .onChange(of: enabled) { _, on in
+                    if on && !ClaudeUsagePage.isTrusted { ClaudeUsagePage.requestAccess() }
+                    if !on { ClaudeUsagePage.forget() }
+                }
+            Text("Uses macOS Accessibility to read only the Claude app, only lines that look like usage (\"Weekly reset\", \"Expires Dec 10\"), only while you have its Usage page open. Everything else is ignored on the spot. Nothing is stored except reset names and dates, and nothing leaves your Mac. Turning this off forgets them.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if enabled && !trusted {
+                Button("Allow Accessibility…") { ClaudeUsagePage.requestAccess() }
+                    .controlSize(.small)
+            }
+        }
+        .onReceive(timer) { _ in trusted = ClaudeUsagePage.isTrusted }
+    }
 }

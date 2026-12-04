@@ -70,7 +70,10 @@ enum ResetPlanner {
         let used = usage.weekly.utilization
         let renews = usage.weekly.resetsAt.flatMap { $0 > now ? $0 : nil }
 
-        let atRisk: [(FreeReset, Date)] = resets.compactMap { r in
+        // Only a reset that gives back the whole week is worth timing against
+        // the week; a model-only reset (Fable) is listed, not planned around.
+        let whole = resets.filter(\.isWholeWeek)
+        let atRisk: [(FreeReset, Date)] = whole.compactMap { r in
             guard let expires = r.expiresAt else { return nil }
             guard let renews else {
                 return expires.timeIntervalSince(now) <= unknownRenewalWindow ? (r, expires) : nil
@@ -86,17 +89,17 @@ enum ResetPlanner {
             }
             return .spendThenRedeem(reset: reset, deadline: deadline, roomLeft: max(0, 100 - used))
         }
-        if used >= 100 {
+        if used >= 100, !whole.isEmpty {
             if let renews {
                 if renews.timeIntervalSince(now) > worthIt {
-                    return .atLimit(wait: renews.timeIntervalSince(now), count: resets.count)
+                    return .atLimit(wait: renews.timeIntervalSince(now), count: whole.count)
                 }
             } else {
-                return .atLimit(wait: nil, count: resets.count)
+                return .atLimit(wait: nil, count: whole.count)
             }
         }
-        if let runsOutAt, runsOutAt > now, used < 100 {
-            return .coverShortfall(runsOutAt: runsOutAt, count: resets.count)
+        if let runsOutAt, runsOutAt > now, used < 100, !whole.isEmpty {
+            return .coverShortfall(runsOutAt: runsOutAt, count: whole.count)
         }
         let next = resets.compactMap(\.expiresAt).min()
         return .keep(count: resets.count, nextExpiry: next)

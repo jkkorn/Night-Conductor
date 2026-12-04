@@ -11,18 +11,35 @@ extension AppState {
         guard !isScreenshot else { return }
         if now.timeIntervalSince(lastLocalProviderRead ?? .distantPast) >= Self.localProviderInterval {
             lastLocalProviderRead = now
-            let (local, others) = await Task.detached(priority: .utility) {
+            let (local, others, pageLines) = await Task.detached(priority: .utility) {
                 // The account first: it counts cloud runs (Conductor Build,
                 // Codex web) that never touch this Mac's Codex logs.
                 ([CodexAccountReader.cachedRead() ?? CodexUsageReader.read(),
                   GrokBotUsageReader.read()].compactMap { $0 },
-                 InstalledAITools.detectWithoutUsage())
+                 InstalledAITools.detectWithoutUsage(),
+                 // Opt-in: Claude's free resets from its own Usage page.
+                 ClaudeUsagePage.readLines())
             }.value
             cachedLocalProviders = local
             otherAITools = others
+            if let pageLines, let reading = ClaudeUsagePage.parse(pageLines, now: now) {
+                ClaudeUsagePage.store(reading, readAt: now)
+            }
         }
 
-        let raw = (usage.map { [ProviderUsage.claude(from: $0)] } ?? []) + cachedLocalProviders
+        var claudeRows = usage.map { [ProviderUsage.claude(from: $0)] } ?? []
+        if ClaudeUsagePage.isEnabled, let page = ClaudeUsagePage.stored(now: now) {
+            // The Usage page is newer than our own reading (e.g. an expired
+            // sign-in): take this week's percent and renewal from it.
+            if let used = page.weeklyUsed, page.readAt > (claudeRows.first?.readAt ?? .distantPast) {
+                let plan = claudeRows.first?.plan ?? usage?.plan
+                claudeRows = [ProviderUsage(provider: .claude, source: "Claude app", plan: plan,
+                                            weekly: UsageWindow(utilization: used, resetsAt: page.renews),
+                                            readAt: page.readAt)]
+            }
+            if !claudeRows.isEmpty { claudeRows[0].freeResets = page.resets }
+        }
+        let raw = claudeRows + cachedLocalProviders
         var log = sampleLog
         for reading in raw where (reading.weekly.resetsAt ?? .distantFuture) > now {
             log = log.appending(UsageSample(at: reading.readAt, percent: reading.weekly.utilization,

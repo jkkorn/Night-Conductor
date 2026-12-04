@@ -9,6 +9,7 @@ enum LocalHistory {
         // left behind by the auto-resume versions (1.1.0 and earlier)
         "resumeHistory", "holdLog", "powerLog", "summaryKeys", "summaryBackgroundKeys", "summaryTitle",
         "ledgerDay", "ledgerDayTotal", "ledgerCounts", "ledgerFailures", "ledgerLastResumed",
+        "sentLapseReminders",
         "nightCounts", "nightFailures", "nightKey", "pinnedSessions", "lastSummaryNight",
     ]
 

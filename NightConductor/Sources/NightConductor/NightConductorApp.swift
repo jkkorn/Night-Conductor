@@ -23,7 +23,8 @@ enum Main {
                     showSettings: args.contains("--settings"),
                     state: stateName,
                     hour: hour,
-                    light: args.contains("--light")
+                    light: args.contains("--light"),
+                    look: args.firstIndex(of: "--look").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
                 )
             }
             return
@@ -46,12 +47,17 @@ enum Main {
             // the budgets section will show for ChatGPT and Grok.
             let now = Date()
             let log = UsageSampleLog.load()
-            for reading in [CodexUsageReader.read(), GrokBotUsageReader.read()].compactMap({ $0 }) {
+            for reading in [CodexAccountReader.cachedRead() ?? CodexUsageReader.read(), GrokBotUsageReader.read()].compactMap({ $0 }) {
                 let shown = reading.normalized(now: now)
                 let a = BurnForecast.assess(usage: shown, samples: log.samples(for: shown.provider), now: now)
                 print("\(shown.provider.displayName) [\(shown.source)\(shown.plan.map { ", \($0)" } ?? "")]: "
                       + "\(UsageWording.used(shown.weekly.utilization)) this week, resets \(shown.weekly.resetsAt.map { "\($0)" } ?? "n/a"), "
                       + "read \(reading.readAt), status: \(PaceStatus.of(shown, a).sentence(usage: shown, assessment: a))")
+                for r in shown.freeResets {
+                    print("  free reset \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "unknown")")
+                }
+                print("  plan: " + ResetPlanner.sentence(ResetPlanner.advice(for: shown, runsOutAt: a.runsOutAt, now: now),
+                                                         provider: shown.provider, now: now))
             }
             print("Other AI tools without usage data: \(InstalledAITools.detectWithoutUsage())")
             return

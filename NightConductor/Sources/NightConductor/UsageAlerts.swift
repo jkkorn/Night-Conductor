@@ -7,9 +7,12 @@ struct AlertSettings: Equatable {
     var sensitivity: BurnSensitivity = .balanced
     /// "Claude's week reset": the good-news alert. On by default.
     var weekReset: Bool = true
+    /// "Use your free reset before it lapses": the day before. On by default.
+    var resetLapse: Bool = true
 
     static let burnHotKey = "alertBurnHot"
     static let weekResetKey = "alertWeekReset"
+    static let resetLapseKey = "alertResetLapse"
     static let runOutKey = "alertRunOut"
     static let sensitivityKey = "alertBurnSensitivity"
 
@@ -17,7 +20,8 @@ struct AlertSettings: Equatable {
         AlertSettings(burnHot: d.object(forKey: burnHotKey) == nil || d.bool(forKey: burnHotKey),
                       runOut: d.object(forKey: runOutKey) == nil || d.bool(forKey: runOutKey),
                       sensitivity: d.string(forKey: sensitivityKey).flatMap(BurnSensitivity.init) ?? .balanced,
-                      weekReset: d.object(forKey: weekResetKey) == nil || d.bool(forKey: weekResetKey))
+                      weekReset: d.object(forKey: weekResetKey) == nil || d.bool(forKey: weekResetKey),
+                      resetLapse: d.object(forKey: resetLapseKey) == nil || d.bool(forKey: resetLapseKey))
     }
 }
 

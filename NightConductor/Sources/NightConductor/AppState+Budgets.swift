@@ -42,6 +42,22 @@ extension AppState {
                                               now: now, threshold: threshold))
         })
         raiseAlerts(settings: settings, now: now)
+        if settings.resetLapse { remindBeforeLapse(now: now) }
+    }
+
+    /// The day before a free reset would be wasted, say so once.
+    private func remindBeforeLapse(now: Date) {
+        let key = "sentLapseReminders"
+        var sent = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        for row in plannerRows {
+            guard let id = ResetPlanner.lapseAlertKey(row.advice, provider: row.usage.provider, sent: sent, now: now)
+            else { continue }
+            sent.insert(id)
+            Notifications.postResetLapse(provider: row.usage.provider,
+                                         body: ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now))
+            log("Reminded: \(row.usage.provider.displayName) free reset lapses soon")
+        }
+        UserDefaults.standard.set(Array(sent.suffix(200)), forKey: key)
     }
 
     /// Remember each provider's reset time; when it jumps a day or more

@@ -22,6 +22,12 @@ enum Notifications {
              body: "Your weekly allowance is fresh again.\(nextText)")
     }
 
+    /// "Use ChatGPT's free reset before Sun 02:14."
+    static func postResetLapse(provider: ProviderID, body: String) {
+        post(id: "night-conductor.lapse.\(provider.rawValue)",
+             title: "\(provider.displayName): a free reset is about to lapse", body: body)
+    }
+
     private static func post(id: String, title: String, body: String) {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let content = UNMutableNotificationContent()

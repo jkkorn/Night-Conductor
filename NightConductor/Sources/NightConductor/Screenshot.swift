@@ -9,7 +9,7 @@ enum Screenshotter {
     /// `light` renders the way a Mac in Light mode sees the popover, so a
     /// dark-only assumption can't hide behind dark-only docs.
     static func render(to path: String, showSettings: Bool, state stateName: String = "default",
-                       hour: Double = 23, light: Bool = false) {
+                       hour: Double = 23, light: Bool = false, look: String? = nil) {
         // ImageRenderer can't draw NSView-backed controls (Toggle, Stepper,
         // Slider), so render in a real off-to-the-side window and snapshot
         // the view hierarchy instead — that draws everything.
@@ -24,6 +24,9 @@ enum Screenshotter {
         // render can never silently disarm the watch (security audit L5).
         let previousArmed = UserDefaults.standard.object(forKey: "armed")
         defer { UserDefaults.standard.set(previousArmed, forKey: "armed") }
+        let previousLook = UserDefaults.standard.object(forKey: Look.key)
+        defer { UserDefaults.standard.set(previousLook, forKey: Look.key) }
+        if let look { UserDefaults.standard.set(look, forKey: Look.key) }
         let state = demoState(stateName)
         let root = MenuView(showSettings: showSettings)
             .environmentObject(state)
@@ -145,7 +148,10 @@ enum Screenshotter {
                                     weekly: UsageWindow(utilization: name == "high" ? 71 : 26,
                                                         resetsAt: now.addingTimeInterval(5.1 * 86_400)),
                                     readAt: now.addingTimeInterval(-120))
-        chatgpt.freeResetsAvailable = 1
+        chatgpt.freeResets = [
+            FreeReset(id: "demo-c1", title: "Full reset", expiresAt: now.addingTimeInterval(2.2 * 86_400)),
+            FreeReset(id: "demo-c2", title: "Full reset", expiresAt: now.addingTimeInterval(23 * 86_400)),
+        ]
         let grok = ProviderUsage(provider: .grok, source: "Grok Bot", plan: "Grok Bot Plan",
                                  weekly: UsageWindow(utilization: 52, resetsAt: now.addingTimeInterval(1.8 * 86_400)),
                                  readAt: now.addingTimeInterval(-2 * 86_400))

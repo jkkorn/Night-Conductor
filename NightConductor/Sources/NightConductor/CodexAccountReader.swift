@@ -107,17 +107,37 @@ enum CodexAccountReader {
             let resets = SafeFile.plausibleReset(
                 (weekly["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }, now: now)
             let plan = (limits["planType"] as? String).map { String($0.prefix(24)).capitalized }
-            let credits = (result["rateLimitResetCredits"] as? [String: Any])?["availableCount"] as? NSNumber
+            let block = result["rateLimitResetCredits"] as? [String: Any]
             var usage = ProviderUsage(
                 provider: .chatgpt, source: "ChatGPT account", plan: plan,
                 weekly: UsageWindow(utilization: SafeFile.clampPercent(used), resetsAt: resets),
                 windowLength: minutes(weekly) > 0 ? minutes(weekly) * 60 : ProviderUsage.week,
                 readAt: now
             )
-            usage.freeResetsAvailable = min(max(credits?.intValue ?? 0, 0), 99)
+            usage.freeResets = freeResets(block, now: now)
             return usage
         }
         return nil
+    }
+
+    /// Each available credit with its own expiry. Older Codex builds send
+    /// only a count; then the resets are listed without an expiry.
+    static func freeResets(_ block: [String: Any]?, now: Date) -> [FreeReset] {
+        guard let block else { return [] }
+        if let credits = block["credits"] as? [[String: Any]], !credits.isEmpty {
+            return credits.prefix(50).compactMap { c in
+                guard (c["status"] as? String ?? "available") == "available" else { return nil }
+                let id = String((c["id"] as? String ?? UUID().uuidString).prefix(80))
+                let title = String((c["title"] as? String ?? "Full reset").prefix(40))
+                let expires = (c["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                // Ignore absurd dates rather than plan around them.
+                let plausible = expires.flatMap { $0 > now.addingTimeInterval(-86_400)
+                    && $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
+                return FreeReset(id: id, title: title, expiresAt: plausible)
+            }
+        }
+        let count = min(max((block["availableCount"] as? NSNumber)?.intValue ?? 0, 0), 50)
+        return (0..<count).map { FreeReset(id: "codex-\($0)", title: "Full reset", expiresAt: nil) }
     }
 
     private static func minutes(_ window: [String: Any]) -> Double {

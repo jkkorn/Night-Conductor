@@ -33,6 +33,21 @@ final class CodexAccountReaderTests: XCTestCase {
         XCTAssertFalse(usage.isResetSinceReading)
     }
 
+    // The shape the real Codex app returned on 2026-12-03 (ids shortened).
+    func testEachFreeResetKeepsItsOwnExpiry() throws {
+        let data = response(#"""
+            {"rateLimits":{"primary":{"usedPercent":51,"windowDurationMins":10080,"resetsAt":1796062982},"planType":"pro"},
+             "rateLimitResetCredits":{"availableCount":2,"credits":[
+               {"id":"RateLimitResetCredit_a","resetType":"codexRateLimits","status":"available",
+                "grantedAt":1794523100,"expiresAt":1797115100,"title":"Full reset"},
+               {"id":"RateLimitResetCredit_b","resetType":"codexRateLimits","status":"redeemed",
+                "grantedAt":1795673572,"expiresAt":1798265572,"title":"Full reset"}]}}
+            """#)
+        let usage = try XCTUnwrap(CodexAccountReader.parse(data, now: now))
+        XCTAssertEqual(usage.freeResets, [FreeReset(id: "RateLimitResetCredit_a", title: "Full reset",
+                                                    expiresAt: Date(timeIntervalSince1970: 1_797_115_100))])
+    }
+
     func testPicksTheLongerWindowWhenBothArePresent() throws {
         let data = response(#"""
             {"rateLimits":{"primary":{"usedPercent":80,"windowDurationMins":300,"resetsAt":1795601000},

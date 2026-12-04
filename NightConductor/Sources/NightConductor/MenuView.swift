@@ -33,37 +33,56 @@ extension Color {
 struct MenuView: View {
     @EnvironmentObject var state: AppState
     @State private var showSettings: Bool
+    @AppStorage(Look.key) private var lookRaw = Look.nightSky.rawValue
+
     init(showSettings: Bool = false) {
         _showSettings = State(initialValue: showSettings)
     }
 
+    private var look: Look { Look(rawValue: lookRaw) ?? .nightSky }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Design.l) {
+        Group {
+            switch look {
+            case .nightSky: nightSky
+            case .ledger: LedgerLook(showSettings: $showSettings)
+            case .dials:
+                DialsLook(showSettings: $showSettings)
+                    .environment(\.colorScheme, .light).preferredColorScheme(.light)
+            case .agenda:
+                AgendaLook(showSettings: $showSettings)
+                    .environment(\.colorScheme, .dark).preferredColorScheme(.dark)
+            }
+        }
+        // Opening the popover is an explicit "show me now". If the cached
+        // reading is stale, force a refresh (which also punches through a 429
+        // backoff); if it's already fresh, stay throttled to avoid hammering.
+        // Never in screenshot mode: docs must use curated demo data, not live.
+        .onAppear {
+            guard !state.isScreenshot else { return }
+            Task { await state.refreshUsage(force: !state.usageIsFresh()) }
+        }
+    }
+
+    /// Look A: the night sky, the timeline of the week, usage, free resets.
+    private var nightSky: some View {
+        let rows = state.plannerRows
+        return VStack(alignment: .leading, spacing: Design.l) {
             header
             if state.signInExpired { signInNotice }
+            WeekTimeline(rows: rows).revealOnAppear(index: 1)
             usageSection
-            ResetsCard(providers: state.providers)
-                .revealOnAppear(index: 4)
+            FreeResetsCard(rows: rows).revealOnAppear(index: 4)
             Divider()
-            footer
-                .revealOnAppear(index: 6)
+            PopoverFooter(showSettings: $showSettings).revealOnAppear(index: 6)
         }
         .padding(Design.l)
         .frame(width: 340)
         .background(PopoverBackdrop().ignoresSafeArea())
         // The popover paints its own night backdrop, so its text, materials
         // and AppKit controls must be dark too, whatever the system setting.
-        // Without this, Light mode drew black text on the near-black backdrop.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
-        // Opening the popover is an explicit "show me now". If the cached
-        // reading is stale, force a refresh (which also punches through a 429
-        // backoff); if it's already fresh, stay throttled to avoid hammering.
-        // Never in screenshot mode — docs must use curated demo data, not live.
-        .onAppear {
-            guard !state.isScreenshot else { return }
-            Task { await state.refreshUsage(force: !state.usageIsFresh()) }
-        }
     }
 
     // Living night-sky header: a drifting aurora + twinkling starfield, with
@@ -126,37 +145,12 @@ struct MenuView: View {
         guard let (provider, date) = next else {
             return "Reading your usage…"
         }
-        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))"
+        let move = state.bestMove.map { " · \($0.usage.provider.displayName) needs a plan" } ?? ""
+        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))\(move)"
     }
 
     /// Every AI subscription we can read, one card each (BudgetViews.swift).
     private var usageSection: some View { BudgetsSection() }
-
-    private var footer: some View {
-        VStack(spacing: Design.m) {
-            if showSettings { SettingsPane() }
-            HStack {
-                // No animation here: animated height changes make the
-                // MenuBarExtra window dismiss itself on some macOS versions.
-                ToolbarTextButton(systemName: "gearshape", label: "Settings", isOn: showSettings) {
-                    showSettings.toggle()
-                }
-                .accessibilityIdentifier("settingsButton")
-
-                Spacer()
-                if let tick = state.lastTick {
-                    Text("Updated \(tick.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .animation(Motion.fill, value: tick)
-                }
-                Spacer()
-
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .controlSize(.small)
-            }
-        }
-    }
 }
 
 /// Day-aware timestamps for the last-resume line: "14:05", "Thu 23:10".
@@ -297,10 +291,14 @@ struct SettingsPane: View {
     @AppStorage(AlertSettings.burnHotKey) private var alertBurnHot = true
     @AppStorage(AlertSettings.runOutKey) private var alertRunOut = true
     @AppStorage(AlertSettings.weekResetKey) private var alertWeekReset = true
+    @AppStorage(AlertSettings.resetLapseKey) private var alertResetLapse = true
     @AppStorage(AlertSettings.sensitivityKey) private var alertSensitivity = BurnSensitivity.balanced.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
+            Text("Look").font(.caption).bold()
+            LookPicker()
+            Divider()
             Toggle("Show Claude usage in menu bar", isOn: $menuBarUsage)
                 .font(.caption)
                 .toggleStyle(.checkbox)
@@ -324,6 +322,9 @@ struct SettingsPane: View {
                 .font(.caption)
                 .toggleStyle(.checkbox)
             Toggle("Tell me when a week resets", isOn: $alertWeekReset)
+                .font(.caption)
+                .toggleStyle(.checkbox)
+            Toggle("Remind me the day before a free reset would go unused", isOn: $alertResetLapse)
                 .font(.caption)
                 .toggleStyle(.checkbox)
             Text("Covers every account above. Each alert is sent once: run-out and reset once per week, burning fast at most every 3 hours.")

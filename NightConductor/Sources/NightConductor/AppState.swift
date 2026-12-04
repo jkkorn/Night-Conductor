@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
     static let usageRefreshInterval: TimeInterval = 180   // 3 min
     static let usageStaleAfter: TimeInterval = 900        // 15 min: treat as unavailable
     static let minUsageAttemptGap: TimeInterval = 20      // floor between /usage calls, even forced ones
+    nonisolated static let staleRetryGap: TimeInterval = 120 // stale + backed off: retry at most this often
 
     private var loop: Task<Void, Never>?
     private var lastUsageFetchAt: Date?
@@ -120,7 +121,8 @@ final class AppState: ObservableObject {
     /// data we ALREADY have fresh, but must never strand us on a stale reading:
     /// a stale "you're maxed" value makes us hold for hours when there's really
     /// headroom (max backoff is 30m, staleness is 15m, so a backoff alone
-    /// guarantees such a window). Once the cached data is stale, always retry.
+    /// guarantees such a window). Once the cached data is stale, retry, but
+    /// no more than every `staleRetryGap`.
     nonisolated static func shouldFetchUsage(
         force: Bool, hasUsage: Bool, fresh: Bool,
         inBackoff: Bool, age: TimeInterval, threshold: TimeInterval,
@@ -137,7 +139,11 @@ final class AppState: ObservableObject {
         // reading (a stale "you're maxed" value would hold for hours). So it
         // blocks when the data is fresh OR when we have no reading at all, and
         // stands down only to recover a stale one.
-        let blockedByBackoff = inBackoff && (fresh || !hasUsage)
+        // Recovering a stale reading during a backoff is allowed, but not on
+        // every tick: at most every `staleRetryGap`, so a sustained 429 isn't
+        // met with a call a minute.
+        let staleRetryTooSoon = inBackoff && !fresh && hasUsage && attemptAge < staleRetryGap
+        let blockedByBackoff = (inBackoff && (fresh || !hasUsage)) || staleRetryTooSoon
         return !blockedByBackoff && (force || !hasUsage || age > threshold)
     }
 

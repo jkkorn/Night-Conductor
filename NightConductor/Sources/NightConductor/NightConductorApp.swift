@@ -89,13 +89,14 @@ struct MenuBarLabel: View {
     @AppStorage("menuBarUsage") private var menuBarUsage = true
 
     var body: some View {
-        if menuBarUsage, let usage = state.usage {
+        if menuBarUsage, let claude = state.providers.first(where: { $0.provider == .claude }) ?? state.providers.first {
             // Show Claude, unless another account needs attention right now:
             // the menu bar is what you see all day, so it must not hide a problem.
+            // Uses the corrected readings (never a number from before a reset).
             let rows = state.providers.map { ($0, state.assessments[$0.provider] ?? .unknown) }
             let urgent = UsageSummary.mostUrgent(rows)
-            let pct = urgent?.weekly.utilization ?? (usage.fiveHour ?? usage.sevenDay).utilization
-            let who = urgent?.provider.displayName ?? "Claude"
+            let shown = urgent ?? claude
+            let reading = MenuBarReading.of(shown, signInExpired: state.signInExpired)
             let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
             // A free reset that will go unused unless you act soon.
             let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }
@@ -107,15 +108,14 @@ struct MenuBarLabel: View {
                 if let urgent {
                     ProviderIcon(provider: urgent.provider, size: 14)
                 }
-                UsageRing(value: pct, tint: tint)
-                Text("\(Int(pct))%")
+                UsageRing(value: reading.percent ?? 0, tint: tint)
+                    .opacity(reading.isDimmed ? 0.45 : 1)
+                Text(reading.text)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(reading.isDimmed ? .secondary : .primary)
             }
-            // Too tight for the word in the menu bar itself; say it in full here.
-            .help("\(who): \(UsageWording.used(pct)) this week"
-                  + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
-            .accessibilityLabel("\(who): \(UsageWording.used(pct)) this week")
+            .help(reading.help + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
+            .accessibilityLabel(reading.help)
         } else {
             Image(systemName: "moon.stars.fill")
         }

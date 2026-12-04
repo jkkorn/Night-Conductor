@@ -242,3 +242,40 @@ final class MenuBarGiftTests: XCTestCase {
         XCTAssertFalse(ResetPlanner.needsAttentionSoon(.coverShortfall(runsOutAt: now.addingTimeInterval(3600), count: 1), now: now))
     }
 }
+
+/// The menu bar must never show a number that is no longer true.
+final class MenuBarReadingTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func claude(_ pct: Double, resetsIn: TimeInterval, readAgo: TimeInterval = 60) -> ProviderUsage {
+        ProviderUsage(provider: .claude, source: "Claude Code", plan: nil,
+                      weekly: UsageWindow(utilization: pct, resetsAt: now.addingTimeInterval(resetsIn)),
+                      readAt: now.addingTimeInterval(-readAgo)).normalized(now: now)
+    }
+
+    // The screenshot bug: the week reset after the last reading, but the
+    // menu bar kept saying 100%.
+    func testAWeekThatResetSinceTheReadingShowsAQuestionMark() {
+        let r = MenuBarReading.of(claude(100, resetsIn: -3600, readAgo: 2 * 86_400), signInExpired: true, now: now)
+        XCTAssertNil(r.percent)
+        XCTAssertEqual(r.text, "?")
+        XCTAssertTrue(r.help.contains("reset"), r.help)
+    }
+
+    func testFreshReadingShowsTheNumber() {
+        let r = MenuBarReading.of(claude(42, resetsIn: 86_400), signInExpired: false, now: now)
+        XCTAssertEqual(r.percent, 42)
+        XCTAssertEqual(r.text, "42%")
+        XCTAssertFalse(r.isDimmed)
+    }
+
+    func testExpiredSignInDimsTheNumber() {
+        let r = MenuBarReading.of(claude(42, resetsIn: 86_400), signInExpired: true, now: now)
+        XCTAssertTrue(r.isDimmed)
+        XCTAssertTrue(r.help.contains("sign-in"), r.help)
+    }
+
+    func testDayOldReadingIsDimmed() {
+        XCTAssertTrue(MenuBarReading.of(claude(42, resetsIn: 3 * 86_400, readAgo: 2 * 86_400), signInExpired: false, now: now).isDimmed)
+    }
+}

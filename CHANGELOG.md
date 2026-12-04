@@ -2,6 +2,13 @@
 
 All notable changes to Night Conductor. Dates are when the release was cut.
 
+## 1.2.1
+
+### Fixed
+- The popover could open detached from the menu bar, halfway down the
+  screen. Its height is now settled before it appears, so it always opens
+  right under the icon.
+
 ## 1.2.0 (unreleased)
 
 Night Conductor is now a reset planner. It reads your weekly usage and your

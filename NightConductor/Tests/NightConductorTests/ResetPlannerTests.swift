@@ -127,3 +127,103 @@ final class LapseAlertTests: XCTestCase {
         XCTAssertNil(ResetPlanner.lapseAlertKey(.keep(count: 1, nextExpiry: nil), provider: .chatgpt, sent: [], now: now))
     }
 }
+
+/// Regression tests for the independent review of the overhaul.
+final class PlannerReviewFixTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day: TimeInterval = 86_400
+
+    private func usage(_ used: Double, resetsIn: TimeInterval?, resets: [FreeReset]) -> ProviderUsage {
+        var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
+                              weekly: UsageWindow(utilization: used, resetsAt: resetsIn.map { now.addingTimeInterval($0) }),
+                              readAt: now)
+        u.freeResets = resets
+        return u
+    }
+
+    // #1: a credit with no id gets the same id on every read.
+    func testFallbackIdIsStableAcrossReads() {
+        let block: [String: Any] = ["credits": [["status": "available", "expiresAt": NSNumber(value: 1_800_500_000)]]]
+        let a = CodexAccountReader.freeResets(block, now: now).first?.id
+        let b = CodexAccountReader.freeResets(block, now: now).first?.id
+        XCTAssertNotNil(a)
+        XCTAssertEqual(a, b)
+    }
+
+    // #2: in the carry window the sentence names the REAL expiry, not the renewal.
+    func testCarryWindowSentenceNamesTheRealExpiry() {
+        let expires = now.addingTimeInterval(4 * day)
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: expires)
+        let a = ResetPlanner.advice(for: usage(95, resetsIn: 3 * day, resets: [r]), runsOutAt: nil, now: now)
+        let s = ResetPlanner.sentence(a, provider: .chatgpt, now: now)
+        let expiryText = expires.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        XCTAssertTrue(s.contains("expires \(expiryText)"), s)
+        XCTAssertTrue(s.contains("soon after your week renews"), s)
+    }
+
+    // #3: no known renewal (old cached reading): a far-off reset isn't urgent.
+    func testUnknownRenewalOnlyFlagsResetsExpiringSoon() {
+        let far = FreeReset(id: "far", title: "Full reset", expiresAt: now.addingTimeInterval(40 * day))
+        XCTAssertEqual(ResetPlanner.advice(for: usage(20, resetsIn: nil, resets: [far]), runsOutAt: nil, now: now),
+                       .keep(count: 1, nextExpiry: far.expiresAt))
+        let soon = FreeReset(id: "soon", title: "Full reset", expiresAt: now.addingTimeInterval(2 * day))
+        guard case .spendThenRedeem = ResetPlanner.advice(for: usage(20, resetsIn: nil, resets: [soon]), runsOutAt: nil, now: now)
+        else { return XCTFail("a reset expiring in 2 days is at risk") }
+    }
+
+    // #4: an expired reset is not counted.
+    func testExpiredResetsAreNotCounted() {
+        let gone = FreeReset(id: "gone", title: "Full reset", expiresAt: now.addingTimeInterval(-60))
+        let live = FreeReset(id: "live", title: "Full reset", expiresAt: now.addingTimeInterval(30 * day))
+        XCTAssertEqual(ResetPlanner.advice(for: usage(20, resetsIn: 3 * day, resets: [gone, live]), runsOutAt: nil, now: now),
+                       .keep(count: 1, nextExpiry: live.expiresAt))
+        let block: [String: Any] = ["credits": [["id": "x", "status": "available", "expiresAt": NSNumber(value: now.timeIntervalSince1970 - 60)]]]
+        XCTAssertTrue(CodexAccountReader.freeResets(block, now: now).isEmpty)
+    }
+
+    // #6: two resets expiring at the same second have distinct agenda ids.
+    func testAgendaIdsAreUniquePerReset() {
+        let t = now.addingTimeInterval(30 * day)
+        let u = usage(20, resetsIn: 3 * day, resets: [FreeReset(id: "a", title: "x", expiresAt: t),
+                                                     FreeReset(id: "b", title: "x", expiresAt: t)])
+        let ids = ResetPlanner.agenda(rows: [(u, nil)], now: now).map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+    }
+
+    // #7: at the limit with no known renewal is not "nothing to do".
+    func testAtLimitWithUnknownRenewal() {
+        let r = FreeReset(id: "a", title: "x", expiresAt: now.addingTimeInterval(30 * day))
+        let a = ResetPlanner.advice(for: usage(100, resetsIn: nil, resets: [r]), runsOutAt: nil, now: now)
+        XCTAssertEqual(a, .atLimit(wait: nil, count: 1))
+        XCTAssertEqual(ResetPlanner.sentence(a, provider: .chatgpt, now: now), "At the limit. A free reset would get you going now.")
+    }
+
+    // #7: a run-out time already in the past (after sleep) is ignored.
+    func testPastRunOutIsIgnored() {
+        let r = FreeReset(id: "a", title: "x", expiresAt: now.addingTimeInterval(30 * day))
+        let a = ResetPlanner.advice(for: usage(80, resetsIn: 3 * day, resets: [r]), runsOutAt: now.addingTimeInterval(-3600), now: now)
+        XCTAssertEqual(a, .keep(count: 1, nextExpiry: r.expiresAt))
+    }
+
+    // #7: "1 of 1" never appears.
+    func testSingleResetWording() {
+        let s = ResetPlanner.sentence(.coverShortfall(runsOutAt: now.addingTimeInterval(day), count: 1), provider: .chatgpt, now: now)
+        XCTAssertFalse(s.contains("1 of"), s)
+    }
+
+    // Every sentence: no em or en dashes, never claims to redeem.
+    func testNoSentenceHasDashesOrClaimsToRedeem() {
+        let r = FreeReset(id: "a", title: "x", expiresAt: now.addingTimeInterval(day))
+        let all: [ResetAdvice] = [.none, .keep(count: 2, nextExpiry: nil),
+                                  .spendThenRedeem(reset: r, deadline: now.addingTimeInterval(day), roomLeft: 30),
+                                  .redeemWhenOut(reset: r, runsOutAt: now.addingTimeInterval(3600), deadline: now.addingTimeInterval(day)),
+                                  .redeemNow(reset: r, deadline: now.addingTimeInterval(day)),
+                                  .coverShortfall(runsOutAt: now.addingTimeInterval(day), count: 3),
+                                  .atLimit(wait: day, count: 2), .atLimit(wait: nil, count: 1)]
+        for a in all {
+            let s = ResetPlanner.sentence(a, provider: .chatgpt, now: now)
+            XCTAssertFalse(s.contains("\u{2014}") || s.contains("\u{2013}"), s)
+            XCTAssertFalse(s.lowercased().contains("redeemed") || s.lowercased().contains("i'll use"), s)
+        }
+    }
+}

@@ -24,8 +24,9 @@ enum ResetAdvice: Equatable {
     case redeemNow(reset: FreeReset, deadline: Date)
     /// You'll run out before the week renews: use one then, don't wait.
     case coverShortfall(runsOutAt: Date, count: Int)
-    /// At the limit with real time left before the week renews.
-    case atLimit(wait: TimeInterval, count: Int)
+    /// At the limit with real time left before the week renews (nil: the
+    /// renewal time isn't known).
+    case atLimit(wait: TimeInterval?, count: Int)
 
     /// Worth a look (and a colored line), as opposed to "nothing to do".
     var isActionable: Bool {
@@ -43,7 +44,10 @@ struct PlannerEvent: Equatable, Identifiable {
     let provider: ProviderID
     let kind: Kind
     let text: String
-    var id: String { "\(provider.rawValue)-\(kind)-\(Int(date.timeIntervalSince1970))" }
+    /// Which reset an expiry or deadline is about, so two resets expiring at
+    /// the same second stay distinct.
+    var resetID: String? = nil
+    var id: String { "\(provider.rawValue)-\(kind)-\(Int(date.timeIntervalSince1970))-\(resetID ?? "")" }
 }
 
 enum ResetPlanner {
@@ -55,15 +59,22 @@ enum ResetPlanner {
     /// At the limit, a wait shorter than this isn't worth a reset.
     static let worthIt: TimeInterval = 12 * 3600
 
+    /// Without a known renewal (an old cached reading), only a reset this
+    /// close to expiring counts as at risk.
+    static let unknownRenewalWindow: TimeInterval = 7 * 86_400
+
     static func advice(for usage: ProviderUsage, runsOutAt: Date?, now: Date) -> ResetAdvice {
-        let resets = usage.freeResets
+        // A reset that already expired is not one you have.
+        let resets = usage.freeResets.filter { ($0.expiresAt ?? .distantFuture) > now }
         guard !resets.isEmpty else { return .none }
         let used = usage.weekly.utilization
-        let renews = usage.weekly.resetsAt
+        let renews = usage.weekly.resetsAt.flatMap { $0 > now ? $0 : nil }
 
         let atRisk: [(FreeReset, Date)] = resets.compactMap { r in
-            guard let expires = r.expiresAt, expires > now else { return nil }
-            guard let renews else { return (r, expires) } // no renewal known: the expiry is the deadline
+            guard let expires = r.expiresAt else { return nil }
+            guard let renews else {
+                return expires.timeIntervalSince(now) <= unknownRenewalWindow ? (r, expires) : nil
+            }
             if expires <= renews { return (r, expires) }
             if expires.timeIntervalSince(renews) <= carryWindow { return (r, renews) }
             return nil
@@ -75,13 +86,19 @@ enum ResetPlanner {
             }
             return .spendThenRedeem(reset: reset, deadline: deadline, roomLeft: max(0, 100 - used))
         }
-        if used >= 100, let renews, renews.timeIntervalSince(now) > worthIt {
-            return .atLimit(wait: renews.timeIntervalSince(now), count: resets.count)
+        if used >= 100 {
+            if let renews {
+                if renews.timeIntervalSince(now) > worthIt {
+                    return .atLimit(wait: renews.timeIntervalSince(now), count: resets.count)
+                }
+            } else {
+                return .atLimit(wait: nil, count: resets.count)
+            }
         }
-        if let runsOutAt, used < 100 {
+        if let runsOutAt, runsOutAt > now, used < 100 {
             return .coverShortfall(runsOutAt: runsOutAt, count: resets.count)
         }
-        let next = resets.compactMap(\.expiresAt).filter { $0 > now }.min()
+        let next = resets.compactMap(\.expiresAt).min()
         return .keep(count: resets.count, nextExpiry: next)
     }
 
@@ -113,22 +130,35 @@ enum ResetPlanner {
         case .keep(let count, let next):
             let tail = next.map { ", the next expires \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
             return "\(plural(count))\(tail). Nothing to do this week."
-        case .spendThenRedeem(_, let deadline, let room):
+        case .spendThenRedeem(let r, let deadline, let room):
             let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
             let perDay = Int((room / days).rounded())
-            return "A free reset lapses before you'd use it. Spend the \(Int(room.rounded()))% you have left "
-                + "(about \(perDay)% a day), then use the reset before \(when(deadline))."
-        case .redeemWhenOut(_, let out, let deadline):
-            return "You'll run out \(when(out)). Use a free reset then: one lapses \(when(deadline)) "
-                + "and would go to waste."
-        case .redeemNow(_, let deadline):
-            return "You're near the limit and a free reset lapses \(when(deadline)). Use it now."
+            return "\(expiryClause(r, deadline: deadline, when: when)) Spend the \(Int(room.rounded()))% you have left "
+                + "(about \(perDay)% a day), then use it before \(when(deadline))."
+        case .redeemWhenOut(let r, let out, let deadline):
+            return "You'll run out \(when(out)). Use a free reset then. \(expiryClause(r, deadline: deadline, when: when))"
+        case .redeemNow(let r, let deadline):
+            return "You're near the limit. \(expiryClause(r, deadline: deadline, when: when)) Use it now."
         case .coverShortfall(let out, let count):
-            return "You'll run out \(when(out)). Use 1 of your \(plural(count)) then instead of waiting."
+            return count == 1
+                ? "You'll run out \(when(out)). Use your free reset then instead of waiting."
+                : "You'll run out \(when(out)). Use 1 of your \(count) free resets then instead of waiting."
         case .atLimit(let wait, let count):
+            let resets = count == 1 ? "A free reset" : "One of your \(count) free resets"
+            guard let wait else { return "At the limit. \(resets) would get you going now." }
             let to = ResetWatch.countdown(to: now.addingTimeInterval(wait), now: now).replacingOccurrences(of: "in ", with: "")
-            return "At the limit with \(to) to wait. \(plural(count).capitalizedFirst) would get you going now."
+            return "At the limit with \(to) to wait. \(resets) would get you going now."
         }
+    }
+
+    /// The real expiry, said truthfully. When the redeem-by deadline is the
+    /// week's renewal (the reset outlives it by a little), say both.
+    private static func expiryClause(_ r: FreeReset, deadline: Date, when: (Date) -> String) -> String {
+        guard let expires = r.expiresAt else { return "A free reset is about to go unused." }
+        if expires > deadline.addingTimeInterval(60) {
+            return "A free reset expires \(when(expires)), soon after your week renews \(when(deadline)), so it's worth most this week."
+        }
+        return "A free reset expires \(when(expires))."
     }
 
     /// The week ahead, soonest first: renewals, run-outs, redeem-by deadlines
@@ -151,13 +181,13 @@ enum ResetPlanner {
              .redeemWhenOut(let r, _, let deadline):
                 deadlineID = r.id
                 events.append(PlannerEvent(date: deadline, provider: p, kind: .redeemBy,
-                                           text: "Use \(name)'s free reset by now"))
+                                           text: "Use \(name)'s free reset before this", resetID: r.id))
             default: break
             }
             for r in usage.freeResets where r.id != deadlineID {
                 guard let e = r.expiresAt, e > now else { continue }
                 events.append(PlannerEvent(date: e, provider: p, kind: .resetExpires,
-                                           text: "\(name) free reset expires"))
+                                           text: "\(name) free reset expires", resetID: r.id))
             }
         }
         return events.sorted { $0.date < $1.date }

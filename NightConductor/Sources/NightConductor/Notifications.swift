@@ -34,8 +34,22 @@ enum Notifications {
         content.title = title
         content.body = body
         content.sound = .default
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        // Ask in context, the first time a note is actually due, never as a
+        // launch prompt (same rule as the budget alerts).
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { center.add(request) }
+                }
+            case .denied:
+                return
+            default:
+                center.add(request)
+            }
+        }
     }
 }
 

@@ -12,15 +12,17 @@ import Foundation
 /// We never touch the ChatGPT sign-in ourselves: Codex uses its own login.
 enum CodexAccountReader {
     /// Official Codex binaries, in order of preference. Fixed paths only:
-    /// nothing from the environment decides what we launch.
+    /// nothing from the environment decides what we launch. Signed app
+    /// bundles in /Applications come first; the copy inside Conductor's
+    /// user-writable support folder is the last resort.
     static var candidateBinaries: [String] {
         let home = NSHomeDirectory()
         return [
-            home + "/Library/Application Support/com.conductor.app/bin/codex",
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
             "/Applications/Codex.app/Contents/Resources/codex",
             "/opt/homebrew/bin/codex",
             "/usr/local/bin/codex",
+            home + "/Library/Application Support/com.conductor.app/bin/codex",
         ]
     }
 
@@ -39,8 +41,8 @@ enum CodexAccountReader {
     /// At most one account check every 5 minutes (it starts a process and
     /// makes a network call). A good reading is reused for up to 30 minutes
     /// if a later check fails, then we fall back to the local logs.
-    static let minInterval: TimeInterval = 300
-    static let maxReuse: TimeInterval = 1800
+    static let minInterval: TimeInterval = 600
+    static let maxReuse: TimeInterval = 3600
     private static let cache = ReadingCache()
 
     static func cachedRead(now: Date = Date()) -> ProviderUsage? {
@@ -125,14 +127,18 @@ enum CodexAccountReader {
     static func freeResets(_ block: [String: Any]?, now: Date) -> [FreeReset] {
         guard let block else { return [] }
         if let credits = block["credits"] as? [[String: Any]], !credits.isEmpty {
-            return credits.prefix(50).compactMap { c in
+            return credits.prefix(50).enumerated().compactMap { index, c in
                 guard (c["status"] as? String ?? "available") == "available" else { return nil }
-                let id = String((c["id"] as? String ?? UUID().uuidString).prefix(80))
-                let title = String((c["title"] as? String ?? "Full reset").prefix(40))
                 let expires = (c["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                // Already expired: not a reset you have.
+                if let expires, expires <= now { return nil }
                 // Ignore absurd dates rather than plan around them.
-                let plausible = expires.flatMap { $0 > now.addingTimeInterval(-86_400)
-                    && $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
+                let plausible = expires.flatMap { $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
+                // A stable id even when the server omits one, so a reminder
+                // keyed on it is sent once, not on every read.
+                let fallback = "codex-\(index)-\(Int(expires?.timeIntervalSince1970 ?? 0))"
+                let id = String((c["id"] as? String ?? fallback).prefix(80))
+                let title = String((c["title"] as? String ?? "Full reset").prefix(40))
                 return FreeReset(id: id, title: title, expiresAt: plausible)
             }
         }

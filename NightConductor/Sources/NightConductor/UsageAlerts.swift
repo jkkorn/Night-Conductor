@@ -7,9 +7,12 @@ struct AlertSettings: Equatable {
     var sensitivity: BurnSensitivity = .balanced
     /// "Claude's week reset": the good-news alert. On by default.
     var weekReset: Bool = true
+    /// "Use your free reset before it lapses": the day before. On by default.
+    var resetLapse: Bool = true
 
     static let burnHotKey = "alertBurnHot"
     static let weekResetKey = "alertWeekReset"
+    static let resetLapseKey = "alertResetLapse"
     static let runOutKey = "alertRunOut"
     static let sensitivityKey = "alertBurnSensitivity"
 
@@ -17,7 +20,8 @@ struct AlertSettings: Equatable {
         AlertSettings(burnHot: d.object(forKey: burnHotKey) == nil || d.bool(forKey: burnHotKey),
                       runOut: d.object(forKey: runOutKey) == nil || d.bool(forKey: runOutKey),
                       sensitivity: d.string(forKey: sensitivityKey).flatMap(BurnSensitivity.init) ?? .balanced,
-                      weekReset: d.object(forKey: weekResetKey) == nil || d.bool(forKey: weekResetKey))
+                      weekReset: d.object(forKey: weekResetKey) == nil || d.bool(forKey: weekResetKey),
+                      resetLapse: d.object(forKey: resetLapseKey) == nil || d.bool(forKey: resetLapseKey))
     }
 }
 
@@ -44,17 +48,17 @@ enum UsageAlerts {
               // nor does one too old to say anything about today
               now.timeIntervalSince(usage.readAt) <= UsageSummary.staleAfter else { return [] }
         let name = usage.provider.displayName
-        let used = Int(usage.weekly.utilization.rounded())
+        let used = SafeNumber.int(usage.weekly.utilization)
         var alerts: [UsageAlert] = []
 
         if settings.burnHot, assessment.isBurningHot, let recent = assessment.recentRate {
-            let multiple = assessment.usualRate.map { usual in
-                usual > 0 ? ", about \(Int((recent / usual).rounded()))x your usual pace" : ""
-            } ?? ""
+            let multiple = assessment.usualRate
+                .flatMap { SafeNumber.multiple(recent, over: $0) }
+                .map { ", about \($0)x your usual pace" } ?? ""
             alerts.append(UsageAlert(
                 provider: usage.provider, kind: .burningHot,
                 title: "\(name): burning faster than usual",
-                body: "You used about \(Int(recent.rounded()))% of your weekly \(name) budget in the last hour"
+                body: "You used about \(SafeNumber.int(recent))% of your weekly \(name) budget in the last hour"
                     + "\(multiple). \(used)% used, resets \(stamp(resets)).",
                 dedupeKey: "hot.\(usage.provider.rawValue)"
             ))
@@ -66,7 +70,7 @@ enum UsageAlerts {
                 title: "\(name): on track to run out before reset",
                 body: "At this pace you\u{2019}ll \(PaceStatus.runOutPhrase(runOut, resets: resets)). "
                     + "\(used)% used so far.",
-                dedupeKey: "runout.\(usage.provider.rawValue).\(Int(resets.timeIntervalSince1970 / 3600))"
+                dedupeKey: "runout.\(usage.provider.rawValue).\(SafeNumber.int(resets.timeIntervalSince1970 / 3600, .towardZero))"
             ))
         }
         return alerts

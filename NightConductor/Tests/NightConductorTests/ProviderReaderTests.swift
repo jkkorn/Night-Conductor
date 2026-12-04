@@ -91,7 +91,7 @@ final class ProviderReaderTests: XCTestCase {
         let json = #"{"schemaVersion":2,"value":{"kind":"present","reading":{"usage":{"percentUsed":51.943229,"nextResetMs":1794933570569,"grokPlanLabel":"Grok Bot Plan"},"readAtMs":1794604970820}}}"#
         let u = try XCTUnwrap(GrokBotUsageReader.parse(Data(json.utf8)))
         XCTAssertEqual(u.provider, .grok)
-        XCTAssertEqual(u.weekly.utilization, 51.943229, accuracy: 0.0001)
+        XCTAssertEqual(u.weekly.utilization, 51.94, accuracy: 0.0001) // kept to 0.01 resolution
         XCTAssertEqual(u.weekly.resetsAt, Date(timeIntervalSince1970: 1_794_933_570.569))
         XCTAssertEqual(u.readAt, Date(timeIntervalSince1970: 1_794_604_970.820))
         XCTAssertEqual(u.plan, "Grok Bot Plan")

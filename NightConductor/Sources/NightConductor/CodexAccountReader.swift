@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// ChatGPT's weekly allowance, read from the account itself by asking the
 /// official Codex program (`codex app-server`, the same channel the ChatGPT
@@ -12,15 +13,17 @@ import Foundation
 /// We never touch the ChatGPT sign-in ourselves: Codex uses its own login.
 enum CodexAccountReader {
     /// Official Codex binaries, in order of preference. Fixed paths only:
-    /// nothing from the environment decides what we launch.
+    /// nothing from the environment decides what we launch. Signed app
+    /// bundles in /Applications come first; the copy inside Conductor's
+    /// user-writable support folder is the last resort.
     static var candidateBinaries: [String] {
         let home = NSHomeDirectory()
         return [
-            home + "/Library/Application Support/com.conductor.app/bin/codex",
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
             "/Applications/Codex.app/Contents/Resources/codex",
             "/opt/homebrew/bin/codex",
             "/usr/local/bin/codex",
+            home + "/Library/Application Support/com.conductor.app/bin/codex",
         ]
     }
 
@@ -30,17 +33,44 @@ enum CodexAccountReader {
     /// A fresh reading, or nil if no Codex is installed, it isn't signed in,
     /// or it didn't answer in time. Blocking: call off the main thread.
     static func read(now: Date = Date()) -> ProviderUsage? {
-        guard let binary = candidateBinaries.first(where: FileManager.default.isExecutableFile(atPath:)),
-              let output = run(binary: binary)
-        else { return nil }
+        guard let binary = trustedBinary(), let output = run(binary: binary) else { return nil }
         return parse(output, now: now)
+    }
+
+    /// The first candidate that is executable AND carries OpenAI's Developer
+    /// ID signature. Symlinks are resolved first so the file we check is the
+    /// file we launch. A fake planted in a user-writable folder is skipped.
+    static func trustedBinary(candidates: [String] = candidateBinaries,
+                              isTrusted: (String) -> Bool = CodexSignature.isTrusted) -> String? {
+        candidates.lazy
+            .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+            .first { FileManager.default.isExecutableFile(atPath: $0) && isTrusted($0) }
+    }
+
+    /// Only what Codex needs to find its login: no DYLD_*, proxies, tokens
+    /// or anything else from our own environment reaches the child.
+    static let passthroughEnvironmentKeys: Set<String> = ["LANG", "LC_ALL"]
+    static let childPath = "/usr/bin:/bin"
+
+    static func childEnvironment(from environment: [String: String], home: String) -> [String: String] {
+        ["HOME": home, "PATH": childPath]
+            .merging(environment.filter { passthroughEnvironmentKeys.contains($0.key) }) { fixed, _ in fixed }
+    }
+
+    /// A server number as an Int, or nil when it isn't a whole, finite,
+    /// in-range number (`Int(1e300)` would crash the app).
+    static func exactInt(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber else { return nil }
+        let double = number.doubleValue
+        guard double.isFinite else { return nil }
+        return Int(exactly: double)
     }
 
     /// At most one account check every 5 minutes (it starts a process and
     /// makes a network call). A good reading is reused for up to 30 minutes
     /// if a later check fails, then we fall back to the local logs.
-    static let minInterval: TimeInterval = 300
-    static let maxReuse: TimeInterval = 1800
+    static let minInterval: TimeInterval = 600
+    static let maxReuse: TimeInterval = 3600
     private static let cache = ReadingCache()
 
     static func cachedRead(now: Date = Date()) -> ProviderUsage? {
@@ -61,7 +91,12 @@ enum CodexAccountReader {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["app-server"]
+        process.environment = childEnvironment(from: ProcessInfo.processInfo.environment,
+                                               home: NSHomeDirectory())
         let input = Pipe(), output = Pipe()
+        let writer = input.fileHandleForWriting
+        // If Codex exits early, writing must fail with EPIPE, not kill us.
+        BrokenPipeGuard.protect(writer)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -72,6 +107,11 @@ enum CodexAccountReader {
             let chunk = handle.availableData
             if chunk.isEmpty || collected.append(chunk, limit: maxOutputBytes) { answered.signal() }
         }
+        defer {
+            output.fileHandleForReading.readabilityHandler = nil
+            try? writer.close()
+            if process.isRunning { process.terminate() }
+        }
         do { try process.run() } catch { return nil }
 
         let requests = [
@@ -79,12 +119,10 @@ enum CodexAccountReader {
             #"{"method":"initialized"}"#,
             #"{"id":2,"method":"account/rateLimits/read"}"#,
         ].joined(separator: "\n") + "\n"
-        input.fileHandleForWriting.write(Data(requests.utf8))
+        do { try writer.write(contentsOf: Data(requests.utf8)) } catch { return nil }
 
         let finished = answered.wait(timeout: .now() + timeout) == .success
         output.fileHandleForReading.readabilityHandler = nil
-        try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
         return finished || collected.hasAnswer ? collected.data : nil
     }
 
@@ -96,7 +134,7 @@ enum CodexAccountReader {
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n") {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  (object["id"] as? NSNumber)?.intValue == 2,
+                  exactInt(object["id"]) == 2,
                   let result = object["result"] as? [String: Any],
                   let limits = result["rateLimits"] as? [String: Any]
             else { continue }
@@ -107,17 +145,46 @@ enum CodexAccountReader {
             let resets = SafeFile.plausibleReset(
                 (weekly["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }, now: now)
             let plan = (limits["planType"] as? String).map { String($0.prefix(24)).capitalized }
-            let credits = (result["rateLimitResetCredits"] as? [String: Any])?["availableCount"] as? NSNumber
+            let block = result["rateLimitResetCredits"] as? [String: Any]
             var usage = ProviderUsage(
                 provider: .chatgpt, source: "ChatGPT account", plan: plan,
                 weekly: UsageWindow(utilization: SafeFile.clampPercent(used), resetsAt: resets),
                 windowLength: minutes(weekly) > 0 ? minutes(weekly) * 60 : ProviderUsage.week,
                 readAt: now
             )
-            usage.freeResetsAvailable = min(max(credits?.intValue ?? 0, 0), 99)
+            usage.freeResets = freeResets(block, now: now)
             return usage
         }
         return nil
+    }
+
+    /// Each available credit with its own expiry. Older Codex builds send
+    /// only a count; then the resets are listed without an expiry.
+    static func freeResets(_ block: [String: Any]?, now: Date) -> [FreeReset] {
+        guard let block else { return [] }
+        if let credits = block["credits"] as? [[String: Any]], !credits.isEmpty {
+            return credits.prefix(50).enumerated().compactMap { index, c in
+                guard (c["status"] as? String ?? "available") == "available" else { return nil }
+                let expires = (c["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                // Already expired: not a reset you have.
+                if let expires, expires <= now { return nil }
+                // Ignore absurd dates rather than plan around them.
+                let plausible = expires.flatMap { $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
+                let id = String((c["id"] as? String ?? fallbackResetID(index: index, expiresAt: plausible)).prefix(80))
+                let title = String((c["title"] as? String ?? "Full reset").prefix(40))
+                return FreeReset(id: id, title: title, expiresAt: plausible)
+            }
+        }
+        let count = min(max(exactInt(block["availableCount"]) ?? 0, 0), 50)
+        return (0..<count).map { FreeReset(id: "codex-\($0)", title: "Full reset", expiresAt: nil) }
+    }
+
+    /// A stable id even when the server omits one, so a reminder keyed on it
+    /// is sent once, not on every read. Built from the already-plausible
+    /// expiry only: an absurd one (1e300) must not reach an Int conversion.
+    static func fallbackResetID(index: Int, expiresAt plausible: Date?) -> String {
+        let seconds = plausible.flatMap { Int(exactly: $0.timeIntervalSince1970.rounded(.down)) } ?? 0
+        return "codex-\(index)-\(seconds)"
     }
 
     private static func minutes(_ window: [String: Any]) -> Double {
@@ -163,3 +230,83 @@ private final class ReadingCache: @unchecked Sendable {
     }
 }
 
+// MARK: - Code signature
+
+/// Only OpenAI-signed Codex may run: whatever we launch inherits this app's
+/// privacy permissions, so a planted `codex` must never start.
+enum CodexSignature {
+    /// OpenAI OpCo, LLC's Developer ID team, chained to Apple's root.
+    static let requirementText = #"anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2""#
+
+    static let validityFlags = SecCSFlags(
+        rawValue: SecCSFlags.RawValue(kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode))
+
+    static func requirement() -> SecRequirement? {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess
+        else { return nil }
+        return requirement
+    }
+
+    /// Full check, no cache: valid, untampered signature meeting the requirement.
+    static func verify(path: String) -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess,
+              let code, let requirement = requirement()
+        else { return false }
+        return SecStaticCodeCheckValidity(code, validityFlags, requirement) == errSecSuccess
+    }
+
+    private static let cache = SignatureVerdictCache(verify: verify)
+
+    static func isTrusted(_ path: String) -> Bool { cache.isTrusted(path) }
+}
+
+/// Which file, exactly: a replaced or edited file gets a new identity (inode
+/// and change time can't be set back by the user), so it is checked again.
+struct FileIdentity: Hashable {
+    let path: String
+    let device: Int64, inode: UInt64, size: Int64
+    let modified: [Int], changed: [Int]
+
+    static func of(_ path: String) -> FileIdentity? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileIdentity(
+            path: path, device: Int64(info.st_dev), inode: UInt64(info.st_ino), size: Int64(info.st_size),
+            modified: [Int(info.st_mtimespec.tv_sec), Int(info.st_mtimespec.tv_nsec)],
+            changed: [Int(info.st_ctimespec.tv_sec), Int(info.st_ctimespec.tv_nsec)])
+    }
+}
+
+/// Remembers one verdict per path, valid while the file stays the same.
+final class SignatureVerdictCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var verdicts: [String: (identity: FileIdentity, trusted: Bool)] = [:]
+    private let verify: (String) -> Bool
+
+    init(verify: @escaping (String) -> Bool) { self.verify = verify }
+
+    func isTrusted(_ path: String) -> Bool {
+        guard let identity = FileIdentity.of(path) else { return false }
+        if let known = lock.withLock({ verdicts[path] }), known.identity == identity { return known.trusted }
+        let trusted = verify(path)
+        // Changed while we checked: trust nothing and remember nothing.
+        guard FileIdentity.of(path) == identity else { return false }
+        lock.withLock { verdicts = verdicts.merging([path: (identity, trusted)]) { $1 } }
+        return trusted
+    }
+}
+
+// MARK: - Broken pipes
+
+/// Writing to a child that already exited raises SIGPIPE, which by default
+/// kills the whole app. Mark the descriptor so the write fails with EPIPE
+/// instead; if that's refused, ignore SIGPIPE process-wide (once).
+enum BrokenPipeGuard {
+    private static let ignoreProcessWide: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
+
+    static func protect(_ handle: FileHandle) {
+        if fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) != 0 { ignoreProcessWide }
+    }
+}

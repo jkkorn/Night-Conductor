@@ -5,9 +5,8 @@
 <h1 align="center">Night Conductor</h1>
 
 <p align="center">
-  <strong>Your weekly Claude, ChatGPT and Grok usage, and when each one comes back.<br>
-  When a <a href="https://conductor.build">Conductor</a> session stalls on the limit,
-  Night Conductor resumes it at the reset, whatever the hour,<br>without spending the part of the week you keep for yourself.</strong>
+  <strong>Your weekly Claude, ChatGPT and Grok limits, when each week comes back,<br>
+  and what to do with your free resets.</strong>
 </p>
 
 <p align="center">
@@ -18,79 +17,83 @@
 </p>
 
 <p align="center">
-  <img src="docs/day-cycle.gif" width="340" alt="The Night Conductor popover, its header sky shifting from dusk to midnight to dawn">
+  <img src="docs/popover.png" width="340" alt="The Night Conductor popover in the Night Sky look: a 7-day timeline with each renewal as a moon, usage per account, and advice on free resets">
 </p>
-<p align="center"><em>A moon lives in your menu bar. The header sky follows the real clock.</em></p>
+<p align="center"><em>A moon lives in your menu bar. Click it to plan your week.</em></p>
 
 ---
 
-Claude and ChatGPT plans are weekly now. When you hit the limit, the work
-stops until the week resets, and that reset is a fixed moment: Friday at 01:59,
-say. Not "tonight". Not "in five hours".
+Claude and ChatGPT plans are weekly now. Hit the limit and you wait for the
+week to come back, and that is a fixed moment: Friday at 01:59, say. Some weeks
+you also get a free reset, and free resets expire.
 
-Night Conductor is a small macOS menu bar app built around that moment. It
-shows where each of your weeks stands and exactly when each one comes back.
-When a session stalls on the limit, it waits for the reset, then picks the
-work back up by pressing the session's own Retry, so the chat stays in sync.
+Night Conductor is a small macOS menu bar app that plans around those moments.
+For each subscription it shows how much of the week you've used, when the week
+comes back, and whether you'll run out first. If you have free resets, it tells
+you what to do with them.
 
-It is careful with your week on purpose. Unattended resumes stop at a line you
-set (90% used by default) and never run ahead of the week, so the last part of
-it is always yours.
+It only reads. It never starts or resumes a session, never touches another
+app, and never redeems a reset for you. That part is always your call.
 
-## It works wherever you run Claude
+It started as a tool that resumed my Conductor sessions at night. The limits
+changed, so the app did too.
 
-Stalled sessions from all three places show up in one list, each one tagged by
-where it came from and resumed the right way for that app.
+## What to do with a free reset
 
-| You run Claude in | Tag | How Night Conductor resumes it |
-|-------------------|-----|--------------------------------|
-| [Conductor](https://conductor.build) | `Conductor` | presses Conductor's own Retry, falls back to headless if that fails |
-| The Claude desktop app (Cowork) | `Claude` | presses Claude Desktop's Retry, staying inside its sandbox |
-| The terminal (Claude Code) | `Terminal` | runs `claude --resume` directly, which is exactly how you'd do it yourself |
+A free reset is worth exactly what you've used when you redeem it. Redeem at
+20% and you get 20% back. Redeem at the limit and you get a whole week. So the
+best time to use one is as late as possible, but before it lapses.
 
-If the same session shows up in more than one place, it only counts once.
+Night Conductor gives one plain answer per account:
 
-## How a reset goes
+- **Keep it.** It outlives this week. Nothing to do.
+- **Spend the rest of the week, then redeem.** It would lapse before you need
+  it. Use what's left (it tells you about how much a day), then redeem before
+  the deadline.
+- **Use it when you run out.** At your pace you'll hit the limit first, so
+  that's the moment.
+- **Use it now.** You're near the limit and one is about to lapse.
+- **At the limit, with days to wait.** A reset gets you going today instead of
+  waiting for the week.
 
-Every few minutes, at any hour:
+A reset that expires within 3.5 days after your week renews counts as this
+week's, because it would lapse before the new week is half used. The day before
+a free reset would go unused, you get one notification. Once.
 
-1. **It scans.** Reads the session databases (read only, it never writes back)
-   for anything whose last message is a `429` usage-limit error.
-2. **It checks the week.** Asks the official usage endpoint for your live
-   weekly numbers, the same ones `/usage` shows in Claude Code, using the
-   OAuth token Claude Code already keeps in your Keychain.
-3. **It decides.** It only resumes when there's real room:
-   - the week is under your stop line (90% used by default)
-   - you aren't spending the week faster than it's passing. At 70% with five
-     days left, it holds rather than leave you short on Thursday.
-   - at the limit, it simply waits for the reset and tells you when that is.
-4. **It resumes.** It presses Retry so the work continues right in the chat,
-   one session at a time with a re-check after each. It stops at 3 resumes per
-   session and 10 a day. If it can't read your usage, it does nothing, because
-   guessing is how you blow a budget.
+Where the resets come from:
 
-It keeps your Mac awake only when stalled work is waiting and the reset is
-less than 30 minutes away (or resuming is already possible). Not all week.
+- **ChatGPT.** Read from your account through the official Codex app
+  (`codex app-server`), each with its own expiry date.
+- **Claude.** Anthropic only shows free resets inside its own apps, so Night
+  Conductor can't see them. It says so plainly and links to your
+  [usage page](https://claude.ai/settings/usage), where you can check and
+  decide.
+- **Grok.** Grok doesn't report free resets.
 
-## Resets, honestly
+## Four looks
 
-- **When each week comes back.** A Resets card lists every account, soonest
-  first: "Sat, 03:13 · in 1d 14h". The menu header shows the next one.
-- **A note when a week resets.** "Claude's week reset", once, from a fresh
-  reading. Turn it off in settings.
-- **Free resets.** ChatGPT reports them to its own Codex app, which Night
-  Conductor asks, so you see the real count. Anthropic only shows Claude's
-  free resets inside Claude, so the card says exactly that and links to your
-  usage page. Night Conductor could pretend to be Claude Code to read them; it
-  doesn't. And it never redeems a reset for you: that's your call.
-- **Wake for the reset.** Optional: a weekly firmware wake a few minutes before
-  Claude's reset, for a Mac that's asleep then. If a free reset moves your week,
-  settings says so and offers to update it.
+Pick one in Settings, under Look. Same data and same advice in each.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/look-nightsky.png" width="200" alt="Night Sky look"></td>
+    <td align="center"><img src="docs/look-ledger.png" width="200" alt="Ledger look"></td>
+    <td align="center"><img src="docs/look-dials.png" width="200" alt="Dials look"></td>
+    <td align="center"><img src="docs/look-agenda.png" width="200" alt="Agenda look"></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Night Sky</strong><br>A night gradient and a 7-day timeline, each renewal drawn as a moon.</td>
+    <td align="center"><strong>Ledger</strong><br>Native macOS. Follows Light and Dark.</td>
+    <td align="center"><strong>Dials</strong><br>Cream, a countdown ring per account, and a "Best move now" card.</td>
+    <td align="center"><strong>Agenda</strong><br>Monospace. The week's moments in time order.</td>
+  </tr>
+</table>
 
 ## Install
 
-You'll need macOS 15 or newer, [Conductor](https://conductor.build), and
-[Claude Code](https://claude.com/claude-code) signed in with a subscription.
+You'll need macOS 15 or newer and at least one of these, signed in:
+[Claude Code](https://claude.com/claude-code) with a Claude subscription,
+the ChatGPT or Codex app, or Grok Bot.
 
 **Download:** grab the zip from the
 [latest release](https://github.com/jkkorn/Night-Conductor/releases/latest),
@@ -111,99 +114,81 @@ cd Night-Conductor/NightConductor
 ./build-app.sh
 ```
 
-Drag `dist/Night Conductor.app` into Applications and open it. That's it. Then:
+Drag `dist/Night Conductor.app` into Applications and open it.
 
-1. Click the moon in your menu bar.
-2. Auto-resume at reset is on by default (the switch in the header).
-3. The first time, allow Keychain access (click Always Allow) and grant
-   Accessibility so it can press Retry inside Conductor.
+**Or with Homebrew.** Newer Homebrew asks you to trust the tap first:
 
-Launch at login is on by default, so a restart never leaves stalled work
-waiting. Turn it off in settings if you prefer.
+```bash
+brew trust jkkorn/tap
+brew install --cask --no-quarantine jkkorn/tap/night-conductor
+```
+
+Then click the moon in your menu bar. The first time, allow Keychain access
+(click Always Allow) so it can read your Claude usage. That's the only
+permission it asks for.
+
+Launch at login is on by default. Turn it off in Settings if you prefer.
 
 ## The interface
 
 <p align="center">
-  <img src="docs/popover.png" width="330" alt="Popover with live meters, the decision line, and stalled sessions">
+  <img src="docs/popover.png" width="330" alt="Popover: week timeline, usage per account, free resets">
   &nbsp;&nbsp;
-  <img src="docs/settings.png" width="330" alt="Settings: stop line, wake for the reset, alerts">
+  <img src="docs/settings.png" width="330" alt="Settings: look picker, menu bar usage, alerts, launch at login">
 </p>
 
 - **Menu bar.** A ring with your Claude usage for the week. If another account
   needs attention (running out early, burning fast), it shows that one instead,
   with its icon.
-- **Your usage.** Claude, ChatGPT (read from your account through the Codex app) and Grok (read
-  from Grok Bot's cached reading), one line each with "% used" and the reset
-  time, and a one-line summary on top: "All three on track." Anything that
-  needs attention opens up with a plain sentence, like "At this pace you'll use
-  it all by Wednesday at 15:00, about 2 days before it resets." Readings older
-  than a day are labelled as old instead of forecast from. Other AI tools are
-  read only from files on your Mac: nothing extra is sent anywhere.
-- **Resets.** When each week comes back, and the honest state of free resets.
+- **Your usage.** Claude (the same numbers `/usage` shows in Claude Code),
+  ChatGPT (from your account, through the Codex app) and Grok (from Grok Bot's
+  cached reading). One line each with "% used" and when the week comes back,
+  and a one-line summary on top. Anything that needs attention opens up with a
+  plain sentence, like "At this pace you'll use it all by Wednesday at 15:00,
+  about 2 days before it resets." Readings older than a day are labelled as
+  old instead of forecast from.
+- **Free resets.** The advice above, per account.
 - **Alerts.** A notification when you're burning faster than usual (choose
   Sensitive, Balanced or Relaxed), when you're on track to run out before a
-  reset, and when a week resets. Each one is said once, then stays quiet.
-- **Resume at reset.** Plain language about what happens to stalled work and
-  why: "Claude is at its weekly limit. Resumes after the reset, Saturday 03:13
-  (in 1d 14h)." or "Room to resume: 29% used, resets Saturday 03:13."
-- **Stalled sessions.** Everything waiting at the limit, with a Resume now
-  button for when you want it going right away (it ignores your stop line;
-  only the real limit can stop it). Below, one line on the last resume.
+  reset, when a week resets, and the day before a free reset would go unused.
+  Each one is sent once, then it stays quiet.
 
-## Notifications and weekly stats
+## Share your week
 
-When a run of unattended resumes finishes, one notification says what
-happened ("Resumed 3 stalled sessions"). The share button renders a card of
-your week you can drop straight into a post.
+The share button in Settings renders a card of your week you can drop straight
+into a post.
 
 <p align="center">
   <img src="docs/stat-card.png" width="420" alt="My AI week share card: weekly usage across Claude, ChatGPT and Grok">
 </p>
 
-## Raycast extension and CLI
-
-There's a companion [Raycast](https://raycast.com) extension in
-[`raycast/`](raycast/) with a menu-bar command for live usage and a list view
-to resume stalled sessions. There's also a zero-dependency Python package for
-servers and tinkerers. It is the original night-window version and hasn't been
-rebuilt around weekly resets:
-
-```bash
-python3 -m autoconduct status     # usage, stalled sessions, decision
-python3 -m autoconduct install    # launchd agent, ticks every 10 min
-```
+There's also a small [Raycast](https://raycast.com) extension in
+[`raycast/`](raycast/) with a menu bar command for live Claude usage.
 
 ## Good to know
 
-- It never writes to the session database. Anything a resumed turn changes
-  lands in the workspace, where you can see it in Conductor's diff view.
-- Unattended headless runs use Claude Code's `acceptEdits` mode. It can edit files, but
-  not run commands you haven't approved.
-- Your OAuth token is read from the Keychain per request. It's never stored or
-  logged.
-- It also catches the transient "Server is temporarily limiting requests (not
-  your usage limit)" error, and waits a few minutes before retrying so it never
-  bounces straight back into the same server limit. Its own usage checks are
-  cached, jittered, and rate-floored, so the app stays well clear of triggering
-  a rate limit itself.
+- It only reads. No Accessibility permission, no admin password, no keeping
+  your Mac awake. It never starts, resumes or changes anything in another app.
+- Your Claude OAuth token is read from the Keychain per request. It's never
+  stored or logged.
+- ChatGPT is read by asking the official Codex program, which uses its own
+  sign-in. Night Conductor never touches your ChatGPT login.
+- Its usage checks are cached, jittered and rate-floored, so the app stays well
+  clear of triggering a rate limit itself.
 - It checks GitHub for a newer release on launch and shows an update link in
-  settings. That check is unauthenticated and throttled, so it never spams.
-- Not affiliated with [Conductor](https://conductor.build) or Anthropic. I just
-  use both a lot.
+  Settings. That check is unauthenticated and throttled.
+- Not affiliated with [Conductor](https://conductor.build) or Anthropic, or
+  with OpenAI or xAI. I just use them a lot.
 
 ## FAQ
 
-**Does the Conductor chat update when it resumes?**
-Yes. By default it presses the session's own Retry through the Accessibility
-API, so the conversation continues in place. If that fails it falls back to a
-headless `claude --resume`. The work still lands in the workspace, but the chat
-keeps showing the old error banner until you reopen it.
+**Why can't it see my Claude free resets?**
+Anthropic only shows them inside its own apps. Night Conductor could pretend to
+be Claude Code to read them. It doesn't. So it tells you to check, and links to
+the page where you can.
 
-**I granted Accessibility but it still shows the orange warning.**
-If you build the app yourself, every rebuild gets a new ad-hoc signature and
-macOS quietly ignores the old grant. Run
-`tccutil reset Accessibility app.night-conductor` and grant it again, or remove
-and re-add it under System Settings, Privacy & Security, Accessibility.
+**Can it redeem a reset for me?**
+No. It tells you when, and you do it.
 
 **The popover keeps closing on its own.**
 A menu bar manager like Ice or Bartender with auto-rehide will close any open
@@ -213,9 +198,9 @@ section.
 ## About
 
 Made with love in Brazil by [Jonathan Korn](https://www.linkedin.com/in/jkkorn).
-I built it for [Conductor](https://conductor.build), an app I genuinely love,
-because I kept hitting my limit at midnight and wanted the work to keep going
-while I slept. If it saved your night, you can
+I first built it for [Conductor](https://conductor.build), an app I genuinely
+love, because I kept hitting my limit at midnight. Then the limits went weekly,
+and what I really needed was a plan for the week. If it saves yours, you can
 [buy me a coffee](https://buymeacoffee.com/jkkorn).
 
 ## License

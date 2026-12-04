@@ -15,16 +15,30 @@ struct CompactBudgetRow: View {
                 HStack(spacing: Design.m) {
                     ProviderIcon(provider: usage.provider, size: 22)
                     Text(usage.provider.displayName).font(.body).bold()
-                    if let plan = usage.plan {
+                    if usage.isResetSinceReading {
+                        EmptyView() // "No reading yet" on the right says it
+                    } else if Date().timeIntervalSince(usage.readAt) > UsageSummary.staleAfter {
+                        Label("old reading", systemImage: "clock.badge.questionmark")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let plan = usage.plan {
                         Text(plan).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: Design.s)
-                    UsedFigure(percent: usage.weekly.utilization, font: .title3)
+                    if usage.isResetSinceReading {
+                        // Not 0%: the week reset and nothing has been read since.
+                        Text("No reading yet").font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        UsedFigure(percent: usage.weekly.utilization, font: .title3)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.caption).bold().foregroundStyle(.tertiary)
                         .offset(x: hovering && !reduceMotion ? 2 : 0)
                 }
-                GlowBar(value: usage.weekly.utilization, tint: ProviderBrand.accent(usage.provider), height: 5)
+                if usage.isResetSinceReading {
+                    Capsule().fill(.quaternary).frame(height: 5)
+                } else {
+                    GlowBar(value: usage.weekly.utilization, tint: ProviderBrand.accent(usage.provider), height: 5)
+                }
             }
             .padding(.horizontal, Design.l).padding(.vertical, Design.m + 2)
             .background(.white.opacity(hovering ? 0.09 : 0.05), in: .rect(cornerRadius: Design.cardRadius))
@@ -36,7 +50,9 @@ struct CompactBudgetRow: View {
         }
         .buttonStyle(PressableStyle())
         .onHover(perform: setHover)
-        .accessibilityLabel("\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week, on track")
+        .accessibilityLabel(usage.isResetSinceReading
+            ? "\(usage.provider.displayName): week reset, no reading yet"
+            : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week, on track")
         .accessibilityHint("Shows details")
     }
 

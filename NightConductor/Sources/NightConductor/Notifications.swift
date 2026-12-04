@@ -2,9 +2,8 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// Two kinds of good news, each sent once: stalled work resumed after a
-/// reset, and a week that just reset. Permission is requested when the user
-/// turns auto-resume on or from the setup card, never as a launch prompt.
+/// The good-news notification: a week that just reset, sent once. Permission
+/// is asked from settings or the first alert toggle, never as a launch prompt.
 enum Notifications {
     static func requestAuthorizationIfNeeded() {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
@@ -15,20 +14,6 @@ enum Notifications {
         }
     }
 
-    /// After a run of unattended resumes finishes (nothing left waiting).
-    static func postResumeSummary(count: Int, sampleTitle: String?, backgroundCount: Int = 0) {
-        guard count > 0 else { return }
-        let lead = count == 1
-            ? "Resumed 1 stalled session\(sampleTitle.map { ": \($0)" } ?? ".")"
-            : "Resumed \(count) stalled sessions."
-        // A headless (background) resume lands work in your workspace but never
-        // updates the host app's chat, so point the user at their diffs.
-        let whereToLook = backgroundCount > 0
-            ? " Some ran in the background: check your workspace diffs, not the chat."
-            : ""
-        post(id: "night-conductor.resumed", title: "Back to work", body: lead + whereToLook)
-    }
-
     /// "Claude's week reset. You're back to 0% used."
     static func postWeekReset(provider: ProviderID, next: Date?) {
         let nextText = next.map { " Next reset \($0.formatted(.dateTime.weekday(.wide).hour().minute()))." } ?? ""
@@ -37,14 +22,34 @@ enum Notifications {
              body: "Your weekly allowance is fresh again.\(nextText)")
     }
 
+    /// "Use ChatGPT's free reset before Sun 02:14."
+    static func postResetLapse(provider: ProviderID, body: String) {
+        post(id: "night-conductor.lapse.\(provider.rawValue)",
+             title: "\(provider.displayName): a free reset is about to lapse", body: body)
+    }
+
     private static func post(id: String, title: String, body: String) {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        // Ask in context, the first time a note is actually due, never as a
+        // launch prompt (same rule as the budget alerts).
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { center.add(request) }
+                }
+            case .denied:
+                return
+            default:
+                center.add(request)
+            }
+        }
     }
 }
 

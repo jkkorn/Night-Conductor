@@ -4,7 +4,7 @@ import SwiftUI
 /// One wording for every percentage in the app: always "used", the way
 /// Claude's own usage page says it. Never "left" or a bare number.
 enum UsageWording {
-    static func used(_ percent: Double) -> String { "\(Int(percent.rounded()))% used" }
+    static func used(_ percent: Double) -> String { "\(SafeNumber.int(percent))% used" }
     static func freeResets(_ count: Int) -> String {
         count == 1 ? "1 free reset available" : "\(count) free resets available"
     }
@@ -46,8 +46,8 @@ enum PaceStatus: Equatable {
         guard let resets else { return "use it all by \(when)" }
         let gap = resets.timeIntervalSince(runOut)
         let early = gap >= 36 * 3600
-            ? "about \(Int((gap / 86_400).rounded())) days"
-            : "about \(max(1, Int((gap / 3600).rounded()))) hours"
+            ? "about \(SafeNumber.int(gap / 86_400)) days"
+            : "about \(max(1, SafeNumber.int(gap / 3600))) hours"
         return "use it all by \(when), \(early) before it resets"
     }
 
@@ -69,8 +69,10 @@ enum PaceStatus: Equatable {
         case .close:
             return "On track, but close. At this pace you\u{2019}ll use nearly all of it by \(reset)."
         case .burningHot:
-            let recent = a.recentRate.map { "\(Int($0.rounded()))% used in the last hour" } ?? "a lot used in the last hour"
-            let multiple = a.usualRate.flatMap { $0 > 0 ? ", about \(Int(((a.recentRate ?? 0) / $0).rounded()))x your usual" : nil } ?? ""
+            let recent = a.recentRate.map { "\(SafeNumber.int($0))% used in the last hour" } ?? "a lot used in the last hour"
+            let multiple = a.usualRate
+                .flatMap { SafeNumber.multiple(a.recentRate ?? 0, over: $0) }
+                .map { ", about \($0)x your usual" } ?? ""
             return "Heavy use right now: \(recent)\(multiple)."
         case .stale(let readAt):
             return "Last reading \(readAt.formatted(.dateTime.weekday(.wide))) at "
@@ -190,7 +192,9 @@ struct BudgetsSection: View {
                 .revealOnAppear(index: 0)
             ForEach(Array(rows.enumerated()), id: \.element.usage.provider) { index, row in
                 let status = PaceStatus.of(row.usage, row.assessment)
-                let needsAttention = UsageSummary.urgency(status) >= 2 || status.isInformational
+                // Old readings stay one line (the summary already says "out of
+                // date"); only real warnings open up, to keep the popover short.
+                let needsAttention = UsageSummary.urgency(status) >= 2
                     || UsageSummary.suggestsFreeReset(row.usage)
                 if needsAttention || opened.contains(row.usage.provider) {
                     ProviderBudgetRow(usage: row.usage, assessment: row.assessment,

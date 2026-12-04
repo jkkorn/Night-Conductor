@@ -20,11 +20,12 @@ struct UsageSummaryBanner: View {
 
     private var tint: Color {
         if let worst, UsageSummary.urgency(worst) >= 2 { return worst.warningTint ?? .orange }
-        return hasNotice ? .gray : .green
+        return hasNotice || rows.isEmpty ? .gray : .green
     }
 
     private var symbol: String {
         if let worst, UsageSummary.urgency(worst) >= 2 { return worst.symbol }
+        if rows.isEmpty { return "clock" } // nothing read yet: no verdict
         return hasNotice ? "clock.badge.questionmark" : "checkmark.seal.fill"
     }
 

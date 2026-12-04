@@ -17,6 +17,14 @@ final class UsageFetchTests: XCTestCase {
         XCTAssertTrue(should(force: false, hasUsage: true, fresh: false, inBackoff: true, age: 1000))
     }
 
+    // Review: under a sustained 429 with stale data, don't retry every tick.
+    func testStaleRecoveryDuringBackoffIsSpacedOut() {
+        XCTAssertFalse(AppState.shouldFetchUsage(force: false, hasUsage: true, fresh: false, inBackoff: true,
+                                                 age: 1000, threshold: 180, attemptAge: 60))
+        XCTAssertTrue(AppState.shouldFetchUsage(force: false, hasUsage: true, fresh: false, inBackoff: true,
+                                                age: 1000, threshold: 180, attemptAge: 150))
+    }
+
     func testBackoffStillThrottlesFreshData() {
         // Fresh data + backoff: skip, even when forced (this is the throttle).
         XCTAssertFalse(should(force: true, hasUsage: true, fresh: true, inBackoff: true))

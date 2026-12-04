@@ -21,8 +21,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>Night Conductor</string>
     <key>CFBundleDisplayName</key><string>Night Conductor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleVersion</key><string>17</string>
+    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>18</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
@@ -57,7 +57,7 @@ if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
 else
     echo "▸ Signing (ad-hoc + hardened runtime — no Developer ID cert found)…"
     # Hardened runtime even when ad-hoc: blocks DYLD_* injection, so another
-    # process can't borrow this app's Accessibility trust (security audit M1).
+    # process can't borrow this app's Keychain access (security audit M1).
     codesign --force --options runtime -s - "$APP_DIR"
 fi
 

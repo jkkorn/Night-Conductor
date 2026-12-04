@@ -47,8 +47,24 @@ enum UpdateChecker {
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let tag = object["tag_name"] as? String
         else { return nil }
-        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        return Release(version: version, url: safeReleaseURL(object["html_url"] as? String))
+        return release(tag: tag, htmlURL: object["html_url"] as? String)
+    }
+
+    /// Longest tag ever shown in the menu; a response could carry anything.
+    static let maxShownVersion = 20
+
+    /// A release from the response's tag. A well-formed tag ("v1.2.0") gets
+    /// its page built here; anything else falls back to the vetted link and
+    /// is shortened before it reaches the UI.
+    static func release(tag: String, htmlURL: String?) -> Release {
+        let version = String((tag.hasPrefix("v") ? String(tag.dropFirst()) : tag).prefix(maxShownVersion))
+        guard isValidTag(tag) else { return Release(version: version, url: safeReleaseURL(htmlURL)) }
+        return Release(version: version, url: "https://github.com/jkkorn/Night-Conductor/releases/tag/\(tag)")
+    }
+
+    /// `v1.2`, `1.2.3`, `v1.2.3.4`: digits and dots only, nothing to escape.
+    static func isValidTag(_ tag: String) -> Bool {
+        tag.range(of: #"^v?[0-9]{1,6}(\.[0-9]{1,6}){1,3}$"#, options: .regularExpression) != nil
     }
 
     /// The release link comes from a network response, and the UI opens it.
@@ -57,7 +73,11 @@ enum UpdateChecker {
     static func safeReleaseURL(_ raw: String?) -> String {
         guard let raw, let components = URLComponents(string: raw),
               components.scheme == "https", components.host == "github.com",
-              components.path.hasPrefix("/jkkorn/Night-Conductor/releases/")
+              components.path.hasPrefix("/jkkorn/Night-Conductor/releases/"),
+              // no climbing out of /releases/ with "..", raw or percent-encoded
+              !components.percentEncodedPath.contains(".."),
+              !components.percentEncodedPath.lowercased().contains("%2e"),
+              !components.path.contains("..")
         else { return releasesPage }
         return raw
     }

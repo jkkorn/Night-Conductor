@@ -128,7 +128,7 @@ enum BurnForecast {
         for (a, b) in zip(sorted, sorted.dropFirst()) {
             let delta = positiveDelta(a, b)
             guard delta > 0 else { continue }
-            perHour[Int(b.at.timeIntervalSince1970 / hour), default: 0] += delta
+            perHour[SafeNumber.int(b.at.timeIntervalSince1970 / hour, .towardZero), default: 0] += delta
         }
         guard perHour.count >= minActiveHours else { return nil }
         return perHour.values.reduce(0, +) / Double(perHour.count)

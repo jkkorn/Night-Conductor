@@ -16,21 +16,40 @@ enum SafeFile {
         return values?.isRegularFile == true && values?.isSymbolicLink != true
     }
 
-    /// The last `maxBytes` of a file (whole file if smaller).
+    /// The last `maxBytes` of a file (whole file if smaller). Nil for a
+    /// symlink, FIFO, device or anything else that isn't a regular file.
     static func readTail(_ url: URL, maxBytes: Int) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard maxBytes >= 0, let (handle, size) = openRegular(url) else { return nil }
         defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return nil }
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
-        try? handle.seek(toOffset: start)
-        return try? handle.readToEnd()
+        guard (try? handle.seek(toOffset: start)) != nil else { return nil }
+        return try? handle.read(upToCount: maxBytes) ?? Data()
     }
 
-    /// A whole file, refusing anything larger than `maxBytes`.
+    /// A whole file, refusing anything larger than `maxBytes`, a symlink, or
+    /// anything that isn't a regular file. The checks run on the opened
+    /// descriptor, so the file can't be swapped between check and read.
     static func readAll(_ url: URL, maxBytes: Int) -> Data? {
-        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              size <= maxBytes else { return nil }
-        return try? Data(contentsOf: url)
+        guard maxBytes >= 0, let (handle, size) = openRegular(url) else { return nil }
+        defer { try? handle.close() }
+        guard size <= UInt64(maxBytes),
+              let data = try? handle.read(upToCount: maxBytes + 1) ?? Data(),
+              data.count <= maxBytes   // grew since fstat: refuse rather than truncate
+        else { return nil }
+        return data
+    }
+
+    /// Opens without following a final symlink and without blocking on a
+    /// FIFO, then confirms through `fstat` that it's a regular file.
+    private static func openRegular(_ url: URL) -> (FileHandle, UInt64)? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else {
+            close(fd)
+            return nil
+        }
+        return (FileHandle(fileDescriptor: fd, closeOnDealloc: true), UInt64(info.st_size))
     }
 
     /// A reset time someone else wrote, kept only if it's plausible: not in
@@ -51,7 +70,33 @@ enum SafeFile {
         return min(date, now)
     }
 
+    /// 0...100 at 0.01 resolution. Rounding matters: a denormal like 1e-300
+    /// would otherwise survive as a "usual rate" and blow a ratio up to 1e300.
     static func clampPercent(_ value: Double) -> Double {
-        value.isFinite ? min(100, max(0, value)) : 0
+        guard value.isFinite else { return 0 }
+        return (min(100, max(0, value)) * 100).rounded() / 100
+    }
+}
+
+/// Double to Int for display text and keys, without trapping. `Int(_:)`
+/// crashes on NaN, infinity and anything past Int's range; numbers here come
+/// from other apps' files and network responses, so none of those can be ruled out.
+enum SafeNumber {
+    /// Comfortably inside Int's range, and far past any real value shown.
+    static let limit = 1e15
+
+    static func int(_ value: Double, _ rule: FloatingPointRoundingRule = .toNearestOrAwayFromZero) -> Int {
+        guard value.isFinite else { return 0 }
+        return Int(min(limit, max(-limit, value)).rounded(rule))
+    }
+
+    /// "about 3x your usual": nil when there's no usable baseline, capped so
+    /// a near-zero baseline can't produce an absurd multiple.
+    static let maxMultiple = 999.0
+
+    static func multiple(_ recent: Double, over usual: Double) -> Int? {
+        guard recent.isFinite, usual.isFinite, usual > 0 else { return nil }
+        let ratio = recent / usual
+        return int(ratio.isFinite ? min(ratio, maxMultiple) : maxMultiple)
     }
 }

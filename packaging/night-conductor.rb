@@ -14,7 +14,7 @@ cask "night-conductor" do
 
   url "https://github.com/jkkorn/Night-Conductor/releases/download/v#{version}/Night-Conductor-#{version}.zip"
   name "Night Conductor"
-  desc "Weekly AI usage and resets at a glance, stalled sessions resumed at the reset"
+  desc "Weekly AI usage at a glance, and a planner for your weekly reset"
   homepage "https://github.com/jkkorn/Night-Conductor"
 
   depends_on macos: ">= :sequoia"

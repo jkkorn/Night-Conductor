@@ -23,7 +23,8 @@ enum Main {
                     showSettings: args.contains("--settings"),
                     state: stateName,
                     hour: hour,
-                    light: args.contains("--light")
+                    light: args.contains("--light"),
+                    look: args.firstIndex(of: "--look").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
                 )
             }
             return
@@ -46,26 +47,19 @@ enum Main {
             // the budgets section will show for ChatGPT and Grok.
             let now = Date()
             let log = UsageSampleLog.load()
-            for reading in [CodexUsageReader.read(), GrokBotUsageReader.read()].compactMap({ $0 }) {
+            for reading in [CodexAccountReader.cachedRead() ?? CodexUsageReader.read(), GrokBotUsageReader.read()].compactMap({ $0 }) {
                 let shown = reading.normalized(now: now)
                 let a = BurnForecast.assess(usage: shown, samples: log.samples(for: shown.provider), now: now)
                 print("\(shown.provider.displayName) [\(shown.source)\(shown.plan.map { ", \($0)" } ?? "")]: "
                       + "\(UsageWording.used(shown.weekly.utilization)) this week, resets \(shown.weekly.resetsAt.map { "\($0)" } ?? "n/a"), "
                       + "read \(reading.readAt), status: \(PaceStatus.of(shown, a).sentence(usage: shown, assessment: a))")
+                for r in shown.freeResets {
+                    print("  free reset \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "unknown")")
+                }
+                print("  plan: " + ResetPlanner.sentence(ResetPlanner.advice(for: shown, runsOutAt: a.runsOutAt, now: now),
+                                                         provider: shown.provider, now: now))
             }
             print("Other AI tools without usage data: \(InstalledAITools.detectWithoutUsage())")
-            return
-        }
-        if args.contains("--scan") {
-            let conductor = (try? ConductorDB.findStalledSessions()) ?? []
-            let claude = ClaudeDesktopDB.findStalledSessions()
-            print("Conductor stalled: \(conductor.count)")
-            for s in conductor { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
-            print("Claude Desktop stalled: \(claude.count)")
-            for s in claude { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
-            let cc = ClaudeCodeDB.findStalledSessions()
-            print("Claude Code (terminal) stalled: \(cc.count)")
-            for s in cc { print("  - \(s.title) [\(s.kind.shortLabel)] @ \(s.workspaceName)") }
             return
         }
         NightConductorApp.main()
@@ -88,36 +82,42 @@ struct NightConductorApp: App {
 
 /// The menu bar item: a ring gauge that fills with your live Claude usage
 /// (the weekly budget now that the 5-hour window is gone; the 5-hour one if a
-/// plan still has it), so it reads as a consumption meter, not a weather glyph. Dims when paused. Falls back
-/// to the moon when usage display is turned off.
+/// plan still has it), so it reads as a consumption meter, not a weather glyph.
+/// Falls back to the moon when usage display is turned off.
 struct MenuBarLabel: View {
     @ObservedObject var state: AppState
-    @AppStorage("armed") private var armed = true
     @AppStorage("menuBarUsage") private var menuBarUsage = true
 
     var body: some View {
-        if menuBarUsage, let usage = state.usage {
+        if menuBarUsage, let claude = state.providers.first(where: { $0.provider == .claude }) ?? state.providers.first {
             // Show Claude, unless another account needs attention right now:
             // the menu bar is what you see all day, so it must not hide a problem.
+            // Uses the corrected readings (never a number from before a reset).
             let rows = state.providers.map { ($0, state.assessments[$0.provider] ?? .unknown) }
             let urgent = UsageSummary.mostUrgent(rows)
-            let pct = urgent?.weekly.utilization ?? (usage.fiveHour ?? usage.sevenDay).utilization
-            let who = urgent?.provider.displayName ?? "Claude"
+            let shown = urgent ?? claude
+            let reading = MenuBarReading.of(shown, signInExpired: state.signInExpired)
             let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
+            // A free reset that will go unused unless you act soon.
+            let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }
             HStack(spacing: 3) {
+                if let lapsing {
+                    Image(systemName: "gift.fill")
+                        .accessibilityLabel("\(lapsing.usage.provider.displayName) has a free reset to use soon")
+                }
                 if let urgent {
                     ProviderIcon(provider: urgent.provider, size: 14)
                 }
-                UsageRing(value: pct, armed: armed, tint: tint)
-                Text("\(Int(pct))%")
+                UsageRing(value: reading.percent ?? 0, tint: tint)
+                    .opacity(reading.isDimmed ? 0.45 : 1)
+                Text(reading.text)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(armed ? .primary : .secondary)
+                    .foregroundStyle(reading.isDimmed ? .secondary : .primary)
             }
-            // Too tight for the word in the menu bar itself; say it in full here.
-            .help("\(who): \(UsageWording.used(pct)) this week")
-            .accessibilityLabel("\(who): \(UsageWording.used(pct)) this week")
+            .help(reading.help + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
+            .accessibilityLabel(reading.help)
         } else {
-            Image(systemName: armed ? "moon.stars.fill" : "moon.zzz")
+            Image(systemName: "moon.stars.fill")
         }
     }
 }

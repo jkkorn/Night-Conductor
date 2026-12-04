@@ -85,10 +85,4 @@ final class UsageLanguageTests: XCTestCase {
         XCTAssertNil(UsageClient.planLabel(subscriptionType: nil, rateLimitTier: nil))
     }
 
-    func testPolicyReasonsSayUsed() {
-        let snap = UsageSnapshot(fiveHour: nil,
-                                 sevenDay: UsageWindow(utilization: 95, resetsAt: reset), fetchedAt: now)
-        let d = Policy.shouldResume(usage: snap, config: PolicyConfig(), now: now)
-        XCTAssertTrue(d.reason.contains("95% used"), d.reason)
-    }
 }

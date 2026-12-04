@@ -1,0 +1,8 @@
+{
+  "pid": 51305,
+  "port": 60949,
+  "startedAt": "2026-12-04T00:15:22.929Z",
+  "version": "0d1bd5616c0ef096bb7ccee336f63c60ee408618",
+  "serverPath": "/$bunfs/root/design",
+  "cmdlineMarker": "gstack-design-daemon"
+}

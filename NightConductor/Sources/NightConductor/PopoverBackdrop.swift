@@ -27,6 +27,4 @@ struct PopoverBackdrop: View {
 enum Palette {
     static let night = Color(red: 0.07, green: 0.07, blue: 0.10)
     static let dusk = Color(red: 0.10, green: 0.10, blue: 0.17)
-    static let violetTop = Color(red: 0.47, green: 0.42, blue: 1.00)
-    static let violetBottom = Color(red: 0.36, green: 0.30, blue: 0.92)
 }

@@ -9,7 +9,7 @@ enum Screenshotter {
     /// `light` renders the way a Mac in Light mode sees the popover, so a
     /// dark-only assumption can't hide behind dark-only docs.
     static func render(to path: String, showSettings: Bool, state stateName: String = "default",
-                       hour: Double = 23, light: Bool = false) {
+                       hour: Double = 23, light: Bool = false, look: String? = nil) {
         // ImageRenderer can't draw NSView-backed controls (Toggle, Stepper,
         // Slider), so render in a real off-to-the-side window and snapshot
         // the view hierarchy instead — that draws everything.
@@ -19,11 +19,11 @@ enum Screenshotter {
         app.finishLaunching()
 
         NightSkyView.hourOverride = hour // docs default to night (23)
-        // demoState writes the real `armed` pref (the views read it through
-        // @AppStorage). Put the user's own value back when we're done, so a
-        // render can never silently disarm the watch (security audit L5).
-        let previousArmed = UserDefaults.standard.object(forKey: "armed")
-        defer { UserDefaults.standard.set(previousArmed, forKey: "armed") }
+        // The look is read through @AppStorage, so set it for the render and
+        // put the user's own choice back when we're done.
+        let previousLook = UserDefaults.standard.object(forKey: Look.key)
+        defer { UserDefaults.standard.set(previousLook, forKey: Look.key) }
+        if let look { UserDefaults.standard.set(look, forKey: Look.key) }
         let state = demoState(stateName)
         let root = MenuView(showSettings: showSettings)
             .environmentObject(state)
@@ -126,12 +126,9 @@ enum Screenshotter {
 
     private static func demoState(_ name: String = "default") -> AppState {
         // Per-state knobs so we can audit every visual state as a still.
-        let armed = name != "paused"
         let weekly = name == "high" ? 76.0 : (name == "waiting" ? 100.0 : 29.0)
-        UserDefaults.standard.set(armed, forKey: "armed")
 
         let state = AppState(forScreenshots: true)
-        state.screenshotSetup = name == "blocked" ? "blocked" : (name == "setup" ? "finish" : nil)
         let now = Date()
         state.usage = UsageSnapshot(
             fiveHour: nil, // Claude is weekly-only now
@@ -148,7 +145,10 @@ enum Screenshotter {
                                     weekly: UsageWindow(utilization: name == "high" ? 71 : 26,
                                                         resetsAt: now.addingTimeInterval(5.1 * 86_400)),
                                     readAt: now.addingTimeInterval(-120))
-        chatgpt.freeResetsAvailable = 1
+        chatgpt.freeResets = [
+            FreeReset(id: "demo-c1", title: "Full reset", expiresAt: now.addingTimeInterval(2.2 * 86_400)),
+            FreeReset(id: "demo-c2", title: "Full reset", expiresAt: now.addingTimeInterval(23 * 86_400)),
+        ]
         let grok = ProviderUsage(provider: .grok, source: "Grok Bot", plan: "Grok Bot Plan",
                                  weekly: UsageWindow(utilization: 52, resetsAt: now.addingTimeInterval(1.8 * 86_400)),
                                  readAt: now.addingTimeInterval(-2 * 86_400))
@@ -168,39 +168,17 @@ enum Screenshotter {
             .grok: BurnAssessment(evenPacePercent: 74, runsOutAt: nil, recentRate: nil, usualRate: nil,
                                   isBurningHot: false),
         ]
-        // The real policy, on the demo reading, so the docs say what the app says.
-        state.decision = Policy.shouldResume(usage: state.usage!, config: PolicyConfig(), now: now)
-        let base = [
-            StalledSession(
-                sessionID: "demo-1", claudeSessionID: "demo-1",
-                title: "Refactor onboarding flow", workspacePath: "/ws/myapp/oslo",
-                errorText: "You've hit your session limit · resets 1:30am",
-                stalledAt: now.addingTimeInterval(-40 * 60)
-            ),
-            StalledSession(
-                sessionID: "demo-2", claudeSessionID: "demo-2",
-                title: "Fix paywall A/B variants", workspacePath: "/ws/myapp/dallas",
-                errorText: "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
-                stalledAt: now.addingTimeInterval(-25 * 60)
-            ),
-        ]
+        // Edge states, so every look can be checked where real users land.
         switch name {
-        case "empty": state.stalled = []
-        case "many":
-            let titles = ["Refactor onboarding flow", "Fix paywall A/B variants",
-                          "Migrate auth to OAuth", "Add dark mode", "Write E2E tests",
-                          "Optimize image pipeline", "Fix flaky CI", "Bump dependencies"]
-            state.stalled = titles.enumerated().map { i, t in
-                StalledSession(
-                    sessionID: "demo-\(i)", claudeSessionID: "demo-\(i)", title: t,
-                    workspacePath: "/ws/myapp/\(["oslo", "dallas", "lima", "cebu"][i % 4])",
-                    errorText: i % 3 == 0
-                        ? "API Error: Server is temporarily limiting requests (not your usage limit)"
-                        : "You've hit your session limit · resets 1:30am",
-                    stalledAt: now
-                )
-            }
-        default: state.stalled = base
+        case "none":       // first launch: nothing read yet
+            state.usage = nil
+            state.providers = []
+            state.assessments = [:]
+        case "expired":    // Claude Code's sign-in lapsed
+            state.signInExpired = true
+        case "one":        // only Claude is readable
+            state.providers = [claude]
+        default: break
         }
         state.lastTick = now
         return state

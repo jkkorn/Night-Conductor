@@ -88,3 +88,29 @@ enum UsageSummary {
         return names.dropLast().joined(separator: ", ") + " and " + names.last!
     }
 }
+
+/// What the menu bar may claim about one account: never a number that is no
+/// longer true. A week that reset since the last reading shows "?"; a number
+/// from an expired sign-in or a day-old reading is shown dimmed.
+struct MenuBarReading: Equatable {
+    let percent: Double?
+    let text: String
+    let isDimmed: Bool
+    let help: String
+
+    static func of(_ usage: ProviderUsage, signInExpired: Bool, now: Date = Date()) -> MenuBarReading {
+        let name = usage.provider.displayName
+        let expired = signInExpired && usage.provider == .claude
+        if usage.isResetSinceReading {
+            let why = expired ? " Claude's sign-in expired: open Claude Code to refresh it." : ""
+            return MenuBarReading(percent: nil, text: "?", isDimmed: true,
+                                  help: "\(name)'s week reset since the last reading, so today's usage isn't known yet.\(why)")
+        }
+        let pct = usage.weekly.utilization
+        let old = now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter
+        var help = "\(name): \(UsageWording.used(pct)) this week"
+        if expired { help += ". From the last reading: Claude's sign-in expired, open Claude Code to refresh it" }
+        else if old { help += ". From \(usage.readAt.formatted(.dateTime.weekday(.wide).hour().minute()))" }
+        return MenuBarReading(percent: pct, text: "\(SafeNumber.int(pct))%", isDimmed: expired || old, help: help)
+    }
+}

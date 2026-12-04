@@ -2,6 +2,50 @@
 
 All notable changes to Night Conductor. Dates are when the release was cut.
 
+## 1.2.0 (unreleased)
+
+Night Conductor is now a reset planner. It reads your weekly usage and your
+free resets, and tells you what to do with them. It no longer resumes anything.
+
+### Changed
+- **A planner for the week.** For each subscription (Claude, ChatGPT, Grok):
+  how much of the week is used, when it comes back, and whether you'll run out
+  first.
+- **Advice on free resets, from one rule:** a free reset is worth exactly what
+  you've used when you redeem it. So the app says one of: keep it; spend the
+  rest of the week, then redeem before it lapses (with about how much a day);
+  use it when you run out; use it now (near the limit); or, at the limit with
+  days to wait, a reset gets you going.
+- A reset that expires within 3.5 days after the week renews counts as this
+  week's, since it would lapse before the new week is half used.
+- The app needs one permission now: Keychain access, to read Claude usage.
+
+### Added
+- **ChatGPT free resets with their expiry dates**, read from your account
+  through the official Codex app (`codex app-server`, `account/rateLimits/read`).
+- For Claude, an honest note: Anthropic only shows free resets inside its own
+  apps, so Night Conductor can't read them. A link to claude.ai/settings/usage
+  instead. It never redeems a reset for you, on any account.
+- **Four looks**, chosen in Settings under Look, with the same data and advice
+  in each:
+  - Night Sky: a night gradient and a 7-day timeline, each renewal as a moon.
+  - Ledger: native macOS, follows Light and Dark.
+  - Dials: cream, countdown rings and a "Best move now" card.
+  - Agenda: monospace, the week's moments in time order.
+- "Remind me the day before a free reset would go unused" alert. Sent once per
+  reset. The other alerts stay: burning faster than usual, run out before a
+  reset, and week reset.
+
+### Removed
+- **Auto-resume, completely.** The app no longer resumes Conductor, Claude
+  desktop or terminal sessions, and no longer reads their session databases.
+- The Accessibility permission and its setup card, keep-awake, the weekly
+  `pmset` wake (and its admin password prompt), and the stalled-sessions list.
+- The "Resume at reset" switch, its stop line, the Resume now button and the
+  "Resumed N stalled sessions" notification.
+- The Python CLI (`autoconduct`) and the Raycast resume command. The Raycast
+  menu bar usage command stays.
+
 ## 1.1.0
 
 Rebuilt around the weekly limit. Claude and ChatGPT plans are weekly-only now,

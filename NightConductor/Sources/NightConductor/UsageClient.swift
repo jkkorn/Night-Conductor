@@ -43,9 +43,19 @@ enum UsageClient {
         if type == "max", rateLimitTier?.hasSuffix("max_20x") == true { return "Ultra" }
         if let tier = rateLimitTier,
            let range = tier.range(of: #"\d+x$"#, options: .regularExpression) {
-            return "\(type.capitalized) \(tier[range])"
+            return displayText("\(type.capitalized) \(tier[range])")
         }
-        return type.capitalized
+        return displayText(type.capitalized)
+    }
+
+    /// Longest server-supplied text we put on screen.
+    static let maxDisplayLength = 40
+
+    /// A server string made safe to show: no control characters, bounded.
+    static func displayText(_ raw: String, limit: Int = maxDisplayLength) -> String {
+        let visible = String(String.UnicodeScalarView(
+            raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+        return String(visible.prefix(limit))
     }
 
     /// A token is treated as expired a little early (clock-skew buffer) so we
@@ -56,23 +66,27 @@ enum UsageClient {
         return now >= expiresAt.addingTimeInterval(-skew)
     }
 
+    static let keychainTimeout: TimeInterval = 20
+    static let keychainOutputLimit = 262_144
+
     static func readOAuthCredential() throws -> OAuthCredential {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        process.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
-        let stdout = Pipe()
-        process.standardOutput = stdout
-        process.standardError = Pipe()
+        let output: CapturedOutput
         do {
-            try process.run()
+            output = try runCapturingStdout(
+                executable: "/usr/bin/security",
+                arguments: ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                timeout: keychainTimeout, limit: keychainOutputLimit)
+        } catch BoundedRunError.timedOut {
+            throw UsageError.keychain("no answer in time (is a Keychain prompt waiting?)")
+        } catch BoundedRunError.tooLarge {
+            throw UsageError.keychain("unexpected credential format")
         } catch {
             throw UsageError.keychain("cannot run security: \(error.localizedDescription)")
         }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        guard output.status == 0 else {
             throw UsageError.keychain("no Claude Code credentials found (is Claude Code logged in?)")
         }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        let data = output.data
         guard
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let oauth = object["claudeAiOauth"] as? [String: Any],
@@ -82,7 +96,7 @@ enum UsageClient {
         }
         // `expiresAt` is epoch milliseconds (values now are ~1.7e12).
         var expiresAt: Date?
-        if let raw = (oauth["expiresAt"] as? NSNumber)?.doubleValue, raw > 0 {
+        if let raw = (oauth["expiresAt"] as? NSNumber)?.doubleValue, raw.isFinite, raw > 0 {
             let seconds = raw > 1e11 ? raw / 1000 : raw
             expiresAt = Date(timeIntervalSince1970: seconds)
         }
@@ -161,14 +175,102 @@ enum UsageClient {
             guard (limit["kind"] as? String) == "weekly_scoped",
                   let scope = limit["scope"] as? [String: Any],
                   let model = scope["model"] as? [String: Any],
-                  let name = model["display_name"] as? String, !name.isEmpty
+                  let rawName = model["display_name"] as? String
             else { continue }
+            let name = displayText(rawName)
+            guard !name.isEmpty else { continue }
             let pct = SafeFile.clampPercent((limit["percent"] as? NSNumber)?.doubleValue ?? 0)
             let resets = (limit["resets_at"] as? String).flatMap(ISO.parse)
             return ScopedWeekly(modelName: name,
                                 window: UsageWindow(utilization: pct, resetsAt: resets))
         }
         return nil
+    }
+}
+
+// MARK: - Bounded child process
+
+struct CapturedOutput {
+    let status: Int32
+    let data: Data
+}
+
+enum BoundedRunError: Error, Equatable {
+    case timedOut
+    case tooLarge
+}
+
+extension UsageClient {
+    /// Runs a tool and collects its stdout, reading WHILE it runs (a full
+    /// 64 KB pipe can't stall it) and never waiting past `timeout` (an
+    /// unanswered Keychain prompt can't hang us). Past either bound the
+    /// process is stopped. stderr is discarded.
+    static func runCapturingStdout(executable: String, arguments: [String],
+                                   timeout: TimeInterval, limit: Int) throws -> CapturedOutput {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let stdout = Pipe()
+        process.standardOutput = stdout
+
+        let buffer = BoundedBuffer(limit: limit)
+        let drained = DispatchSemaphore(value: 0)
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        stdout.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty || !buffer.append(chunk) {
+                handle.readabilityHandler = nil
+                drained.signal()
+            }
+        }
+        do { try process.run() } catch {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            throw error
+        }
+
+        let finished = drained.wait(timeout: .now() + timeout) == .success
+        stdout.fileHandleForReading.readabilityHandler = nil
+        let exitedCleanly = finished && !buffer.overflowed && exited.wait(timeout: .now() + 2) == .success
+        if !exitedCleanly { stop(process, exited: exited) }
+
+        if buffer.overflowed { throw BoundedRunError.tooLarge }
+        guard finished, !process.isRunning else { throw BoundedRunError.timedOut }
+        return CapturedOutput(status: process.terminationStatus, data: buffer.data)
+    }
+
+    /// SIGTERM, then SIGKILL if it's still there after a short grace.
+    private static func stop(_ process: Process, exited: DispatchSemaphore) {
+        guard process.isRunning else { return }
+        process.terminate()
+        if exited.wait(timeout: .now() + 2) == .timedOut {
+            kill(process.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 2)
+        }
+    }
+}
+
+/// Thread-safe output buffer that refuses to grow past its limit.
+private final class BoundedBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var storage = Data()
+    private var exceeded = false
+
+    init(limit: Int) { self.limit = limit }
+
+    var data: Data { lock.withLock { storage } }
+    var overflowed: Bool { lock.withLock { exceeded } }
+
+    /// Returns false once the limit is passed (the chunk is not kept).
+    func append(_ chunk: Data) -> Bool {
+        lock.withLock {
+            guard storage.count + chunk.count <= limit else { exceeded = true; return false }
+            storage.append(chunk)
+            return true
+        }
     }
 }
 

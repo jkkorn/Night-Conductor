@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// Look D, "Agenda": a planner, not a dashboard. The week's moments in time
+/// order (renewals, run-outs, free resets to use or that expire), in mono.
+struct AgendaLook: View {
+    @EnvironmentObject var state: AppState
+    @Binding var showSettings: Bool
+
+    static let ink = Color(red: 0.047, green: 0.051, blue: 0.047)
+    static let paper = Color(red: 0.91, green: 0.90, blue: 0.87)
+    static let dim = Color(red: 0.49, green: 0.48, blue: 0.45)
+    static let lime = Color(red: 0.78, green: 0.95, blue: 0.35)
+    static let amber = Color(red: 1.0, green: 0.69, blue: 0.36)
+
+    private let mono = Font.system(.caption, design: .monospaced)
+
+    var body: some View {
+        let rows = state.plannerRows
+        let events = state.plannerEvents.filter { $0.date.timeIntervalSinceNow < 60 * 86_400 }.prefix(9)
+        VStack(alignment: .leading, spacing: Design.m) {
+            Text("night conductor").font(mono).foregroundStyle(Self.lime)
+            HStack(spacing: Design.m) {
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(row.usage.provider.displayName.lowercased()) \(Int(row.usage.weekly.utilization.rounded()))%")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(Self.paper.opacity(0.8))
+                        Capsule().fill(Self.paper.opacity(0.15)).frame(width: 44, height: 3)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(row.status.warningTint != nil ? Self.amber : Self.paper)
+                                    .frame(width: 44 * min(row.usage.weekly.utilization, 100) / 100, height: 3)
+                            }
+                    }
+                }
+            }
+            if state.signInExpired {
+                HStack(alignment: .firstTextBaseline, spacing: Design.m) {
+                    Text("!").font(mono).foregroundStyle(Self.amber)
+                    Text(SignInNotice.sentence.lowercased()).font(mono).foregroundStyle(Self.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(SignInNotice.sentence)
+            }
+            nowLine
+            if events.isEmpty {
+                Text("nothing scheduled yet. reading your usage…").font(mono).foregroundStyle(Self.dim)
+            }
+            ForEach(Array(events)) { event in
+                HStack(alignment: .firstTextBaseline, spacing: Design.m) {
+                    Text(stamp(event.date)).font(mono).foregroundStyle(color(event).opacity(0.8))
+                        .frame(width: 84, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(line(event)).font(mono).foregroundStyle(color(event))
+                        if let sub = subline(event, rows: rows) {
+                            Text(sub).font(mono).foregroundStyle(Self.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if rows.contains(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
+                Link("claude free resets: check in claude ↗", destination: UsageSummary.claudeUsagePage)
+                    .font(mono).foregroundStyle(Self.dim)
+            }
+            Rectangle().fill(Self.paper.opacity(0.12)).frame(height: 1)
+            PopoverFooter(showSettings: $showSettings)
+        }
+        .tint(Self.lime)
+        .padding(Design.l)
+        .frame(width: 340)
+        .background(Self.ink)
+    }
+
+    private var nowLine: some View {
+        HStack(spacing: Design.s) {
+            Text("now · \(Date().formatted(.dateTime.weekday(.abbreviated).hour().minute()).lowercased())")
+                .font(.system(.caption2, design: .monospaced))
+            Rectangle().frame(height: 1).opacity(0.35)
+        }
+        .foregroundStyle(Self.lime)
+    }
+
+    private func stamp(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "TODAY " + date.formatted(date: .omitted, time: .shortened) }
+        if date.timeIntervalSinceNow < 6.5 * 86_400 {
+            return date.formatted(.dateTime.weekday(.abbreviated).hour().minute()).uppercased()
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day()).uppercased()
+    }
+
+    private func line(_ e: PlannerEvent) -> String {
+        let name = e.provider.displayName.lowercased()
+        switch e.kind {
+        case .weekResets: return "\(name) week resets (\(ResetWatch.short(to: e.date)))"
+        case .runsOut: return "\(name) runs out"
+        case .redeemBy: return "use \(name)'s free reset before this"
+        case .resetExpires: return "\(name) free reset expires"
+        }
+    }
+
+    private func subline(_ e: PlannerEvent, rows: [PlannerRow]) -> String? {
+        guard e.kind == .redeemBy || e.kind == .runsOut,
+              let row = rows.first(where: { $0.usage.provider == e.provider }) else { return nil }
+        switch row.advice {
+        case .spendThenRedeem(_, _, let room) where e.kind == .redeemBy:
+            return "spend the \(Int(room.rounded()))% left first"
+        case .redeemWhenOut(_, let out, _) where e.kind == .redeemBy:
+            return "you run out \(out.formatted(.dateTime.weekday(.abbreviated)).lowercased()): use it then"
+        case .redeemNow where e.kind == .redeemBy:
+            return "you're near the limit: use it now"
+        case .coverShortfall(_, let n) where e.kind == .runsOut:
+            return Self.shortfallLine(available: n)
+        default: return nil
+        }
+    }
+
+    /// The run-out subline when a free reset covers the gap.
+    static func shortfallLine(available n: Int) -> String {
+        n == 1 ? "use your free reset then" : "use 1 of \(n) free resets then"
+    }
+
+    private func color(_ e: PlannerEvent) -> Color {
+        switch e.kind {
+        case .weekResets: return Self.paper
+        case .runsOut: return Self.amber
+        case .redeemBy: return Self.lime
+        case .resetExpires: return Self.paper.opacity(0.8)
+        }
+    }
+}

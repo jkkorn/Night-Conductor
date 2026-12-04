@@ -171,10 +171,11 @@ struct SettingsPage: View {
 }
 
 /// Keeps the popover on screen: it sizes to its content, up to the screen's
-/// usable height, and scrolls beyond that. Offscreen renders skip the cap.
+/// usable height, and scrolls beyond that. The height is settled in the
+/// first layout pass (`CappedHeight`), never measured afterwards: a later
+/// resize makes macOS move the menu bar window off its anchor.
 struct FitToScreen: ViewModifier {
     var enabled = true
-    @State private var contentHeight: CGFloat = 0
 
     static var limit: CGFloat {
         // Test hook for offscreen renders: pretend the screen is this tall.
@@ -187,14 +188,29 @@ struct FitToScreen: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            ScrollView(.vertical) {
-                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            CappedHeight(limit: Self.limit) {
+                ScrollView(.vertical) { content }
+                    .scrollIndicators(.automatic)
+                    .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollIndicators(.automatic)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: contentHeight > 0 ? min(contentHeight, Self.limit) : nil)
         } else {
             content
         }
+    }
+}
+
+/// Reports its child's natural height, capped at `limit`, in the same pass
+/// that lays it out.
+struct CappedHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let natural = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: natural.width, height: min(natural.height, limit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }

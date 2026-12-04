@@ -133,12 +133,12 @@ enum ResetPlanner {
         case .spendThenRedeem(let r, let deadline, let room):
             let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
             let perDay = Int((room / days).rounded())
-            return "\(expiryClause(r, deadline: deadline, when: when)) Spend the \(Int(room.rounded()))% you have left "
-                + "(about \(perDay)% a day), then use it before \(when(deadline))."
+            return "A free reset \(expiryFact(r, deadline: deadline, when: when)). Spend the \(Int(room.rounded()))% "
+                + "you have left (about \(perDay)% a day), then use it before \(when(deadline))."
         case .redeemWhenOut(let r, let out, let deadline):
-            return "You'll run out \(when(out)). Use a free reset then. \(expiryClause(r, deadline: deadline, when: when))"
+            return "You'll run out \(when(out)). Use a free reset then: one \(expiryFact(r, deadline: deadline, when: when))."
         case .redeemNow(let r, let deadline):
-            return "You're near the limit. \(expiryClause(r, deadline: deadline, when: when)) Use it now."
+            return "You're near the limit and a free reset \(expiryFact(r, deadline: deadline, when: when)). Use it now."
         case .coverShortfall(let out, let count):
             return count == 1
                 ? "You'll run out \(when(out)). Use your free reset then instead of waiting."
@@ -151,14 +151,15 @@ enum ResetPlanner {
         }
     }
 
-    /// The real expiry, said truthfully. When the redeem-by deadline is the
-    /// week's renewal (the reset outlives it by a little), say both.
-    private static func expiryClause(_ r: FreeReset, deadline: Date, when: (Date) -> String) -> String {
-        guard let expires = r.expiresAt else { return "A free reset is about to go unused." }
+    /// The real expiry, said truthfully: "expires Sat 19:38", plus "soon
+    /// after your week renews Thu 09:16" when the redeem-by deadline is the
+    /// renewal rather than the expiry itself.
+    private static func expiryFact(_ r: FreeReset, deadline: Date, when: (Date) -> String) -> String {
+        guard let expires = r.expiresAt else { return "is about to go unused" }
         if expires > deadline.addingTimeInterval(60) {
-            return "A free reset expires \(when(expires)), soon after your week renews \(when(deadline)), so it's worth most this week."
+            return "expires \(when(expires)), soon after your week renews \(when(deadline))"
         }
-        return "A free reset expires \(when(expires))."
+        return "expires \(when(expires))"
     }
 
     /// The week ahead, soonest first: renewals, run-outs, redeem-by deadlines

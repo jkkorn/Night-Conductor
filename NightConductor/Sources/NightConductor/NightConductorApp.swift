@@ -97,7 +97,13 @@ struct MenuBarLabel: View {
             let pct = urgent?.weekly.utilization ?? (usage.fiveHour ?? usage.sevenDay).utilization
             let who = urgent?.provider.displayName ?? "Claude"
             let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
+            // A free reset that will go unused unless you act soon.
+            let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }
             HStack(spacing: 3) {
+                if let lapsing {
+                    Image(systemName: "gift.fill")
+                        .accessibilityLabel("\(lapsing.usage.provider.displayName) has a free reset to use soon")
+                }
                 if let urgent {
                     ProviderIcon(provider: urgent.provider, size: 14)
                 }
@@ -107,7 +113,8 @@ struct MenuBarLabel: View {
                     .foregroundStyle(.primary)
             }
             // Too tight for the word in the menu bar itself; say it in full here.
-            .help("\(who): \(UsageWording.used(pct)) this week")
+            .help("\(who): \(UsageWording.used(pct)) this week"
+                  + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
             .accessibilityLabel("\(who): \(UsageWording.used(pct)) this week")
         } else {
             Image(systemName: "moon.stars.fill")

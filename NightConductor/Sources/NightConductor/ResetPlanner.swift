@@ -120,6 +120,16 @@ enum ResetPlanner {
         return sent.contains(key) ? nil : key
     }
 
+    /// Worth a mark in the menu bar: a free reset that will go unused unless
+    /// you act within two days.
+    static func needsAttentionSoon(_ advice: ResetAdvice, now: Date) -> Bool {
+        switch advice {
+        case .spendThenRedeem(_, let d, _), .redeemNow(_, let d), .redeemWhenOut(_, _, let d):
+            return d.timeIntervalSince(now) <= 2 * 86_400
+        default: return false
+        }
+    }
+
     /// One plain sentence per advice. No em dashes, ever.
     static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date) -> String {
         func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }

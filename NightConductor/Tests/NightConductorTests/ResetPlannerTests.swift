@@ -227,3 +227,18 @@ final class PlannerReviewFixTests: XCTestCase {
         }
     }
 }
+
+final class MenuBarGiftTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let r = FreeReset(id: "a", title: "x", expiresAt: nil)
+
+    func testGiftShowsOnlyWhenAResetNeedsUsingWithinTwoDays() {
+        let soon = ResetAdvice.spendThenRedeem(reset: r, deadline: now.addingTimeInterval(36 * 3600), roomLeft: 40)
+        let later = ResetAdvice.spendThenRedeem(reset: r, deadline: now.addingTimeInterval(4 * 86_400), roomLeft: 40)
+        XCTAssertTrue(ResetPlanner.needsAttentionSoon(soon, now: now))
+        XCTAssertFalse(ResetPlanner.needsAttentionSoon(later, now: now))
+        XCTAssertTrue(ResetPlanner.needsAttentionSoon(.redeemNow(reset: r, deadline: now.addingTimeInterval(3600)), now: now))
+        XCTAssertFalse(ResetPlanner.needsAttentionSoon(.keep(count: 2, nextExpiry: nil), now: now))
+        XCTAssertFalse(ResetPlanner.needsAttentionSoon(.coverShortfall(runsOutAt: now.addingTimeInterval(3600), count: 1), now: now))
+    }
+}

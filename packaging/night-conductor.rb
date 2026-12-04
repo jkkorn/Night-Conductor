@@ -9,8 +9,8 @@
 # the release asset, not an earlier build.
 # Until the app is notarized, installs should add --no-quarantine (see caveats).
 cask "night-conductor" do
-  version "1.1.0"
-  sha256 "7940b54c5cb80bdb782a60c9e3e54462d403a6ef12cf65e10d7622d8a886950e"
+  version "1.2.0"
+  sha256 "f2a3e0b46933766f8a80d2b6962d61166025887a78728a3f001311689d200676"
 
   url "https://github.com/jkkorn/Night-Conductor/releases/download/v#{version}/Night-Conductor-#{version}.zip"
   name "Night Conductor"

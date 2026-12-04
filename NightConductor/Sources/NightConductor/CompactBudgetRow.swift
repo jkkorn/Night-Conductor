@@ -15,7 +15,10 @@ struct CompactBudgetRow: View {
                 HStack(spacing: Design.m) {
                     ProviderIcon(provider: usage.provider, size: 22)
                     Text(usage.provider.displayName).font(.body).bold()
-                    if let plan = usage.plan {
+                    if usage.isResetSinceReading || Date().timeIntervalSince(usage.readAt) > UsageSummary.staleAfter {
+                        Label("old reading", systemImage: "clock.badge.questionmark")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if let plan = usage.plan {
                         Text(plan).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: Design.s)

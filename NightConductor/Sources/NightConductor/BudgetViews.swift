@@ -192,7 +192,9 @@ struct BudgetsSection: View {
                 .revealOnAppear(index: 0)
             ForEach(Array(rows.enumerated()), id: \.element.usage.provider) { index, row in
                 let status = PaceStatus.of(row.usage, row.assessment)
-                let needsAttention = UsageSummary.urgency(status) >= 2 || status.isInformational
+                // Old readings stay one line (the summary already says "out of
+                // date"); only real warnings open up, to keep the popover short.
+                let needsAttention = UsageSummary.urgency(status) >= 2
                     || UsageSummary.suggestsFreeReset(row.usage)
                 if needsAttention || opened.contains(row.usage.provider) {
                     ProviderBudgetRow(usage: row.usage, assessment: row.assessment,

@@ -74,17 +74,23 @@ struct FreeResetsCard: View {
     let rows: [PlannerRow]
     var now = Date()
 
+    /// Accounts worth a line: any with resets, and Claude (whose resets
+    /// exist but can't be read, which is worth saying once).
+    private var shown: [PlannerRow] {
+        rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+    }
+
     var body: some View {
-        if !rows.isEmpty { card }
+        if !shown.isEmpty { card }
     }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Free resets").font(.headline)
             VStack(alignment: .leading, spacing: Design.m) {
-                ForEach(rows) { row in FreeResetRow(row: row, now: now) }
+                ForEach(shown) { row in FreeResetRow(row: row, now: now) }
             }
-            .glassCard(tint: rows.contains { $0.advice.isActionable } ? .orange : nil)
+            .glassCard(tint: shown.contains { $0.advice.isActionable } ? .orange : nil)
         }
     }
 }

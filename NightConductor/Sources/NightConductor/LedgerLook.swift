@@ -88,7 +88,7 @@ struct LedgerLook: View {
             Text("Free resets").font(.caption).bold().foregroundStyle(.secondary)
                 .padding(.top, Design.l).padding(.bottom, Design.s)
             VStack(alignment: .leading, spacing: Design.m) {
-                ForEach(rows) { row in
+                ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable > 0 ? "\(row.usage.freeResetsAvailable) available" : "none visible")")
                             .font(.callout)

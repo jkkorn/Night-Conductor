@@ -43,6 +43,9 @@ struct MenuView: View {
 
     var body: some View {
         Group {
+            if showSettings {
+                SettingsPage(showSettings: $showSettings)
+            } else {
             switch look {
             case .nightSky: nightSky
             case .ledger: LedgerLook(showSettings: $showSettings)
@@ -53,7 +56,10 @@ struct MenuView: View {
                 AgendaLook(showSettings: $showSettings)
                     .environment(\.colorScheme, .dark).preferredColorScheme(.dark)
             }
+            }
         }
+        .modifier(FitToScreen(enabled: !state.isScreenshot
+                              || ProcessInfo.processInfo.environment["NC_FIT_LIMIT"] != nil))
         // Opening the popover is an explicit "show me now". If the cached
         // reading is stale, force a refresh (which also punches through a 429
         // backoff); if it's already fresh, stay throttled to avoid hammering.

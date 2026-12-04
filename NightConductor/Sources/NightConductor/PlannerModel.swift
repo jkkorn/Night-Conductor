@@ -97,12 +97,6 @@ struct PopoverFooter: View {
 
     var body: some View {
         VStack(spacing: Design.m) {
-            // The settings card is dark glass in every look, so its text and
-            // controls must be dark-scheme too, even inside a light look.
-            if showSettings {
-                SettingsPane().foregroundStyle(Color.primary).tint(.accentColor)
-                    .environment(\.colorScheme, .dark)
-            }
             HStack {
                 // No animation here: animated height changes make the
                 // MenuBarExtra window dismiss itself on some macOS versions.
@@ -148,6 +142,59 @@ struct LookPicker: View {
                 .accessibilityLabel("\(look.label) look")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
+        }
+    }
+}
+
+/// Settings as its own page in the popover (with a Done button), instead of
+/// stacking under the look and pushing the popover off the screen.
+struct SettingsPage: View {
+    @Binding var showSettings: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.l) {
+            HStack {
+                Text("Settings").font(.headline)
+                Spacer()
+                Button("Done") { showSettings = false }
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.small)
+            }
+            SettingsPane()
+        }
+        .padding(Design.l)
+        .frame(width: 340)
+        .background(PopoverBackdrop().ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+    }
+}
+
+/// Keeps the popover on screen: it sizes to its content, up to the screen's
+/// usable height, and scrolls beyond that. Offscreen renders skip the cap.
+struct FitToScreen: ViewModifier {
+    var enabled = true
+    @State private var contentHeight: CGFloat = 0
+
+    static var limit: CGFloat {
+        // Test hook for offscreen renders: pretend the screen is this tall.
+        if let forced = ProcessInfo.processInfo.environment["NC_FIT_LIMIT"].flatMap(Double.init) {
+            return CGFloat(forced)
+        }
+        let visible = NSScreen.main?.visibleFrame.height ?? 800
+        return max(360, visible - 24)
+    }
+
+    func body(content: Content) -> some View {
+        if enabled {
+            ScrollView(.vertical) {
+                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: contentHeight > 0 ? min(contentHeight, Self.limit) : nil)
+        } else {
+            content
         }
     }
 }

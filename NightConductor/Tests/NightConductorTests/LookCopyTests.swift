@@ -1,0 +1,65 @@
+import XCTest
+@testable import NightConductor
+
+/// The words the Dials and Agenda looks show, kept truthful.
+final class LookCopyTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day: TimeInterval = 86_400
+
+    private func row(_ provider: ProviderID, used: Double, evenPace: Double? = 50,
+                     resetsIn: TimeInterval? = 3 * 86_400, advice: ResetAdvice = .none) -> PlannerRow {
+        let usage = ProviderUsage(provider: provider, source: "Test", plan: nil,
+                                  weekly: UsageWindow(utilization: used, resetsAt: resetsIn.map { now.addingTimeInterval($0) }),
+                                  readAt: now)
+        let a = BurnAssessment(evenPacePercent: evenPace, runsOutAt: nil, recentRate: nil, usualRate: nil,
+                               isBurningHot: false)
+        return PlannerRow(usage: usage, assessment: a, advice: advice)
+    }
+
+    func testNoRowsIsReading() {
+        XCTAssertEqual(DialsCard.of(rows: [], bestMove: nil, now: now).title, "READING")
+    }
+
+    func testAllOnPaceIsAllGood() {
+        let card = DialsCard.of(rows: [row(.claude, used: 20), row(.grok, used: 30)], bestMove: nil, now: now)
+        XCTAssertEqual(card.title, "ALL GOOD")
+    }
+
+    func testAtLimitIsNeverAllGood() {
+        let rows = [row(.claude, used: 100), row(.grok, used: 30)]
+        let card = DialsCard.of(rows: rows, bestMove: nil, now: now)
+        XCTAssertEqual(card.title, "HEADS UP")
+        XCTAssertTrue(card.sentence.hasPrefix("Claude: At the weekly limit."), card.sentence)
+    }
+
+    func testMostUrgentRowWins() {
+        // ChatGPT is close (urgency 2), Claude ahead (urgency 3): Claude is named.
+        let rows = [row(.chatgpt, used: 55), row(.claude, used: 70)]
+        let card = DialsCard.of(rows: rows, bestMove: nil, now: now)
+        XCTAssertEqual(card.title, "HEADS UP")
+        XCTAssertTrue(card.sentence.hasPrefix("Claude: Using it faster"), card.sentence)
+    }
+
+    func testBestMoveStillLeads() {
+        let move = row(.chatgpt, used: 99, advice: .coverShortfall(runsOutAt: now.addingTimeInterval(day), count: 2))
+        let card = DialsCard.of(rows: [row(.claude, used: 100), move], bestMove: move, now: now)
+        XCTAssertEqual(card.title, "BEST MOVE NOW")
+        XCTAssertTrue(card.sentence.hasPrefix("ChatGPT: "), card.sentence)
+    }
+
+    func testDialLabelSaysUnknownResetTime() {
+        let label = DialsAccessibility.label(row(.grok, used: 40, resetsIn: nil), now: now)
+        XCTAssertEqual(label, "Grok: 40% used, reset time unknown")
+        XCTAssertFalse(label.contains("resets now"))
+    }
+
+    func testDialLabelCountsDown() {
+        XCTAssertEqual(DialsAccessibility.label(row(.claude, used: 12, resetsIn: 2 * day), now: now),
+                       "Claude: 12% used, resets in 2d")
+    }
+
+    func testShortfallWordingForOneReset() {
+        XCTAssertEqual(AgendaLook.shortfallLine(available: 1), "use your free reset then")
+        XCTAssertEqual(AgendaLook.shortfallLine(available: 3), "use 1 of 3 free resets then")
+    }
+}

@@ -6,6 +6,26 @@ struct LedgerLook: View {
     @EnvironmentObject var state: AppState
     @Binding var showSettings: Bool
 
+    /// Caption-size warning text. System orange and red are too light on a
+    /// Light-mode window (about 2:1 and 4:1), so Light mode gets deeper
+    /// shades (4.5:1 or better); Dark mode keeps orange and a lifted red.
+    static let amberText = adaptive(light: NSColor(srgbRed: 0.60, green: 0.33, blue: 0.0, alpha: 1),
+                                    dark: .systemOrange)
+    static let redText = adaptive(light: NSColor(srgbRed: 0.72, green: 0.11, blue: 0.10, alpha: 1),
+                                  dark: NSColor(srgbRed: 1.0, green: 0.45, blue: 0.42, alpha: 1))
+
+    /// The readable text color for a status tint (bars keep the tint itself).
+    static func textTint(_ warn: Color?) -> Color? {
+        guard let warn else { return nil }
+        return warn == .red ? redText : amberText
+    }
+
+    private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+
     private let usedWidth: CGFloat = 44
     private let resetsWidth: CGFloat = 112
 
@@ -21,6 +41,8 @@ struct LedgerLook: View {
                 }
             }
             .padding(.bottom, Design.m)
+
+            if state.signInExpired { signInNotice.padding(.bottom, Design.m) }
 
             HStack {
                 Text("Account").frame(maxWidth: .infinity, alignment: .leading)
@@ -49,6 +71,18 @@ struct LedgerLook: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private var signInNotice: some View {
+        Label(SignInNotice.sentence, systemImage: SignInNotice.symbol)
+            .font(.caption)
+            .foregroundStyle(Self.amberText)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Design.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Self.amberText.opacity(0.4)))
+            .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private func freeResets(_ rows: [PlannerRow]) -> some View {
             Text("Free resets").font(.caption).bold().foregroundStyle(.secondary)
@@ -60,7 +94,7 @@ struct LedgerLook: View {
                             .font(.callout)
                         Text(FreeResetLine.text(row))
                             .font(.caption)
-                            .foregroundStyle(row.advice.isActionable ? Color.orange : .secondary)
+                            .foregroundStyle(row.advice.isActionable ? Self.amberText : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
                             Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)
@@ -122,7 +156,7 @@ struct LedgerLook: View {
             }
             if let note = row.status.shortNote {
                 Label(note, systemImage: row.status.symbol)
-                    .font(.caption).foregroundStyle(warn ?? .secondary)
+                    .font(.caption).foregroundStyle(Self.textTint(warn) ?? .secondary)
             }
         }
         .padding(.vertical, Design.s)

@@ -86,21 +86,18 @@ struct MenuView: View {
     }
 
     // Living night-sky header: a drifting aurora + twinkling starfield, with
-    // the brand wordmark (bottom-left), the arm control (bottom-right), and a
-    // glowing moon (top-right). Each is its own corner so nothing overlaps.
+    // the brand wordmark on the left and a glowing moon on the right.
     private var header: some View {
         ZStack(alignment: .topTrailing) {
-            NightSkyView(armed: true)
-            // Scrim: darkens the top (moon/toggle) and bottom (wordmark) so
+            NightSkyView()
+            // Scrim: darkens the top and bottom (wordmark) so
             // white content stays legible even on the bright daytime sky,
             // while the middle keeps the sky's color.
             LinearGradient(
                 colors: [.black.opacity(0.22), .black.opacity(0.0), .black.opacity(0.40)],
                 startPoint: .top, endPoint: .bottom
             )
-            // One row, vertically centred: wordmark, moon, arm switch. (The
-            // moon used to sit in its own top corner, which collided with the
-            // switch once the header got shorter.)
+            // One row, vertically centred: wordmark and moon.
             HStack(alignment: .center, spacing: Design.l) {
                 VStack(alignment: .leading, spacing: Design.xs) {
                     Text("Night Conductor")
@@ -114,7 +111,7 @@ struct MenuView: View {
                         .contentTransition(.opacity)
                 }
                 Spacer()
-                GlowingMoon(armed: true, size: 24)
+                GlowingMoon(size: 24)
             }
             .padding(.horizontal, Design.l)
             .frame(maxHeight: .infinity, alignment: .center)
@@ -129,8 +126,7 @@ struct MenuView: View {
 
     /// Claude Code's sign-in expired, so the Claude reading can't refresh.
     private var signInNotice: some View {
-        Label("Claude sign-in expired. Open Claude Code to refresh it; until then Claude's numbers are from the last reading.",
-              systemImage: "person.crop.circle.badge.exclamationmark")
+        Label(SignInNotice.sentence, systemImage: SignInNotice.symbol)
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
             .glassCard(tint: .orange)
@@ -153,18 +149,12 @@ struct MenuView: View {
     private var usageSection: some View { BudgetsSection() }
 }
 
-/// Day-aware timestamps for the last-resume line: "14:05", "Thu 23:10".
-enum ActivityStamp {
-    static func stamp(_ date: Date, now: Date = Date()) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
-        }
-        if let weekAgo = cal.date(byAdding: .day, value: -7, to: now), date >= weekAgo {
-            return date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    }
+/// Claude Code's sign-in lapsed, so Claude's numbers can't refresh. One
+/// wording, shown by every look in its own style.
+enum SignInNotice {
+    static let symbol = "person.crop.circle.badge.exclamationmark"
+    static let advice = "Open Claude Code to refresh it. Until then Claude's numbers are from the last reading."
+    static let sentence = "Claude sign-in expired. " + advice
 }
 
 struct ToolbarTextButton: View {
@@ -226,60 +216,6 @@ struct AboutSection: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .tint(.secondary)
-    }
-}
-
-enum ResetStyle { case time, date }
-
-struct UsageMeter: View {
-    let label: String
-    let window: UsageWindow?
-    let resetStyle: ResetStyle
-
-    private var value: Double { window?.utilization ?? 0 }
-
-    private var resetText: String {
-        guard let resetsAt = window?.resetsAt else { return "" }
-        switch resetStyle {
-        case .time: return "resets \(resetsAt.formatted(date: .omitted, time: .shortened))"
-        case .date: return "resets \(resetsAt.formatted(.dateTime.weekday(.wide).hour().minute()))"
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: Design.m) {
-            HStack {
-                Text(label).font(.subheadline.weight(.medium))
-                Spacer()
-                Text(resetText).font(.caption).foregroundStyle(.secondary)
-                Text(window == nil ? "·" : UsageWording.used(value))
-                    .font(.subheadline.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.usageStatus(value))
-                    .contentTransition(.numericText())
-            }
-            // Custom bar: a flat semantic fill (the color IS the signal),
-            // with a soft glow, a top sheen for a glassy read, and a spring
-            // on value changes so it fills like liquid, not a jump.
-            GeometryReader { geo in
-                let w = max(6, geo.size.width * min(value, 100) / 100)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.18))
-                    Capsule()
-                        .fill(Color.usageStatus(value).gradient)
-                        .overlay(alignment: .top) {
-                            Capsule()
-                                .fill(.white.opacity(0.28))
-                                .frame(height: 3)
-                                .padding(.horizontal, 3)
-                                .padding(.top, 1)
-                        }
-                        .frame(width: w)
-                        .shadow(color: Color.usageStatus(value).opacity(0.55), radius: 5, y: 1)
-                        .animation(.spring(response: 0.65, dampingFraction: 0.82), value: value)
-                }
-            }
-            .frame(height: 10)
-        }
     }
 }
 

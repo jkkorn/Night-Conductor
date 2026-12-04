@@ -14,7 +14,7 @@ struct StatCard: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            NightSkyView(armed: true, animated: false)
+            NightSkyView(animated: false)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.stars.fill").foregroundStyle(.white)

@@ -33,6 +33,15 @@ struct AgendaLook: View {
                     }
                 }
             }
+            if state.signInExpired {
+                HStack(alignment: .firstTextBaseline, spacing: Design.m) {
+                    Text("!").font(mono).foregroundStyle(Self.amber)
+                    Text(SignInNotice.sentence.lowercased()).font(mono).foregroundStyle(Self.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(SignInNotice.sentence)
+            }
             nowLine
             if events.isEmpty {
                 Text("nothing scheduled yet. reading your usage…").font(mono).foregroundStyle(Self.dim)
@@ -87,7 +96,7 @@ struct AgendaLook: View {
         switch e.kind {
         case .weekResets: return "\(name) week resets (\(ResetWatch.short(to: e.date)))"
         case .runsOut: return "\(name) runs out"
-        case .redeemBy: return "use \(name)'s free reset by now"
+        case .redeemBy: return "use \(name)'s free reset before this"
         case .resetExpires: return "\(name) free reset expires"
         }
     }
@@ -103,9 +112,14 @@ struct AgendaLook: View {
         case .redeemNow where e.kind == .redeemBy:
             return "you're near the limit: use it now"
         case .coverShortfall(_, let n) where e.kind == .runsOut:
-            return "use 1 of \(n) free resets then"
+            return Self.shortfallLine(available: n)
         default: return nil
         }
+    }
+
+    /// The run-out subline when a free reset covers the gap.
+    static func shortfallLine(available n: Int) -> String {
+        n == 1 ? "use your free reset then" : "use 1 of \(n) free resets then"
     }
 
     private func color(_ e: PlannerEvent) -> Color {

@@ -9,19 +9,22 @@ struct DialsLook: View {
     static let cream = Color(red: 0.965, green: 0.941, blue: 0.902)
     static let sand = Color(red: 0.937, green: 0.898, blue: 0.831)
     static let charcoal = Color(red: 0.165, green: 0.149, blue: 0.133)
-    static let terracotta = Color(red: 0.769, green: 0.325, blue: 0.180)
+    // Text colors: at least 4.5:1 on cream and on sand, so caption text reads.
+    static let terracotta = Color(red: 0.66, green: 0.27, blue: 0.13)
     static let teal = Color(red: 0.122, green: 0.373, blue: 0.357)
-    static let muted = Color(red: 0.54, green: 0.50, blue: 0.44)
+    static let muted = Color(red: 0.44, green: 0.40, blue: 0.35)
+    static let lightTeal = Color(red: 0.62, green: 0.85, blue: 0.82)
 
     var body: some View {
         let rows = state.plannerRows
         VStack(alignment: .leading, spacing: Design.l) {
             Text("NIGHT CONDUCTOR")
                 .font(.system(.footnote, design: .rounded)).fontWeight(.heavy).tracking(0.6)
+            if state.signInExpired { signInCard }
             HStack(alignment: .top, spacing: Design.s) {
                 ForEach(rows) { Dial(row: $0).frame(maxWidth: .infinity) }
             }
-            bestMoveCard
+            summaryCard(DialsCard.of(rows: rows, bestMove: state.bestMove))
             if let claude = rows.first(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
                 VStack(alignment: .leading, spacing: Design.xs) {
                     Text("Claude: ").bold().foregroundColor(Self.terracotta)
@@ -42,17 +45,28 @@ struct DialsLook: View {
         .background(Self.cream)
     }
 
-    @ViewBuilder
-    private var bestMoveCard: some View {
-        let move = state.bestMove
-        let reading = state.providers.isEmpty
-        VStack(alignment: .leading, spacing: Design.s) {
-            Text(reading ? "READING" : (move == nil ? "ALL GOOD" : "BEST MOVE NOW"))
+    private var signInCard: some View {
+        VStack(alignment: .leading, spacing: Design.xs) {
+            Label("CLAUDE SIGN-IN EXPIRED", systemImage: SignInNotice.symbol)
                 .font(.system(.caption, design: .rounded)).fontWeight(.heavy).tracking(1)
-                .foregroundStyle(Color(red: 0.62, green: 0.85, blue: 0.82))
-            Text(reading ? "Reading your usage…"
-                 : move.map { "\($0.usage.provider.displayName): " + FreeResetLine.text($0) }
-                 ?? "Every week has room. No free reset needs using.")
+                .foregroundStyle(Self.terracotta)
+            Text(SignInNotice.advice)
+                .font(.system(.callout, design: .rounded))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Design.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Self.sand, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Self.terracotta.opacity(0.5), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func summaryCard(_ card: DialsCard) -> some View {
+        VStack(alignment: .leading, spacing: Design.s) {
+            Text(card.title)
+                .font(.system(.caption, design: .rounded)).fontWeight(.heavy).tracking(1)
+                .foregroundStyle(Self.lightTeal)
+            Text(card.sentence)
                 .font(.system(.body, design: .rounded)).fontWeight(.semibold)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -61,6 +75,41 @@ struct DialsLook: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Self.teal, in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What the big teal card says. The best free-reset move when there is one;
+/// otherwise a truthful read of the weeks, so "ALL GOOD" never shows while
+/// an account is at its limit or needs attention.
+struct DialsCard: Equatable {
+    let title: String
+    let sentence: String
+
+    static func of(rows: [PlannerRow], bestMove: PlannerRow?, now: Date = Date()) -> DialsCard {
+        guard !rows.isEmpty else { return DialsCard(title: "READING", sentence: "Reading your usage…") }
+        if let move = bestMove {
+            return DialsCard(title: "BEST MOVE NOW",
+                             sentence: "\(move.usage.provider.displayName): " + FreeResetLine.text(move, now: now))
+        }
+        let ranked = rows.map { (row: $0, status: PaceStatus.of($0.usage, $0.assessment, now: now)) }
+        let worst = ranked
+            .filter { UsageSummary.urgency($0.status) >= 2 || $0.status == .atLimit }
+            .max { UsageSummary.urgency($0.status) < UsageSummary.urgency($1.status) }
+        if let worst {
+            let sentence = worst.status.sentence(usage: worst.row.usage, assessment: worst.row.assessment, now: now)
+            return DialsCard(title: "HEADS UP", sentence: "\(worst.row.usage.provider.displayName): \(sentence)")
+        }
+        return DialsCard(title: "ALL GOOD", sentence: "Every week has room. No free reset needs using.")
+    }
+}
+
+/// VoiceOver for one dial: name, how much is used, and when it resets.
+enum DialsAccessibility {
+    static func label(_ row: PlannerRow, now: Date = Date()) -> String {
+        let used = row.usage.isResetSinceReading ? "no reading" : UsageWording.used(row.usage.weekly.utilization)
+        let reset = row.usage.weekly.resetsAt.map { "resets \(ResetWatch.countdown(to: $0, now: now))" }
+            ?? "reset time unknown"
+        return "\(row.usage.provider.displayName): \(used), \(reset)"
     }
 }
 
@@ -97,6 +146,6 @@ private struct Dial: View {
                 .foregroundStyle(row.status.warningTint != nil ? DialsLook.terracotta : DialsLook.muted)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.usage.provider.displayName): \(UsageWording.used(row.usage.weekly.utilization)), resets \(ResetWatch.countdown(to: row.usage.weekly.resetsAt ?? Date(), now: Date()))")
+        .accessibilityLabel(DialsAccessibility.label(row))
     }
 }

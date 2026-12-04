@@ -82,11 +82,10 @@ struct NightConductorApp: App {
 
 /// The menu bar item: a ring gauge that fills with your live Claude usage
 /// (the weekly budget now that the 5-hour window is gone; the 5-hour one if a
-/// plan still has it), so it reads as a consumption meter, not a weather glyph. Dims when paused. Falls back
-/// to the moon when usage display is turned off.
+/// plan still has it), so it reads as a consumption meter, not a weather glyph.
+/// Falls back to the moon when usage display is turned off.
 struct MenuBarLabel: View {
     @ObservedObject var state: AppState
-    private let armed = true
     @AppStorage("menuBarUsage") private var menuBarUsage = true
 
     var body: some View {
@@ -102,16 +101,16 @@ struct MenuBarLabel: View {
                 if let urgent {
                     ProviderIcon(provider: urgent.provider, size: 14)
                 }
-                UsageRing(value: pct, armed: armed, tint: tint)
+                UsageRing(value: pct, tint: tint)
                 Text("\(Int(pct))%")
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(armed ? .primary : .secondary)
+                    .foregroundStyle(.primary)
             }
             // Too tight for the word in the menu bar itself; say it in full here.
             .help("\(who): \(UsageWording.used(pct)) this week")
             .accessibilityLabel("\(who): \(UsageWording.used(pct)) this week")
         } else {
-            Image(systemName: armed ? "moon.stars.fill" : "moon.zzz")
+            Image(systemName: "moon.stars.fill")
         }
     }
 }

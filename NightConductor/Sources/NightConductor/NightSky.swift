@@ -3,10 +3,9 @@ import SwiftUI
 /// A living sky that reflects the real time of day: deep indigo with bright
 /// stars at midnight, warm rose at dawn, pale blue (no stars) at midday,
 /// burnt-orange dusk as the stars return. It also drifts (animated mesh) and
-/// twinkles, and reacts to armed state. The whole point is that it breathes
+/// twinkles. The whole point is that it breathes
 /// and changes — so it can never read as a flat, generic gradient.
 struct NightSkyView: View {
-    var armed: Bool
     var animated: Bool = true
     // Respect Reduce Motion: a sky that drifts and twinkles nonstop is exactly
     // the ambient motion that setting exists to quiet. Falls to a static frame.
@@ -57,7 +56,7 @@ struct NightSkyView: View {
             [0, 1], [0.5 + wob(0.25, 5.0), 1], [1, 1],
         ]
         // The accent breathes only at night (aurora shimmer); by day it's flat.
-        let glow = armed ? 0.5 + 0.5 * sin(t * 0.4) : 0.0
+        let glow = 0.5 + 0.5 * sin(t * 0.4)
         let accent = sky.accent.opacity(sky.stars * (0.4 + 0.4 * glow))
         let top = sky.top, mid = sky.mid, bot = sky.bottom
         let colors: [Color] = [
@@ -75,7 +74,7 @@ struct NightSkyView: View {
             guard starLevel > 0.01 else { return } // no stars in daylight
             for star in Self.stars {
                 let twinkle = live ? (0.55 + 0.45 * sin(t * 1.1 + star.phase)) : 0.8
-                let brightness = starLevel * (armed ? 1.0 : 0.55) * twinkle
+                let brightness = starLevel * twinkle
                 let p = CGPoint(x: star.x * size.width, y: star.y * size.height)
                 let rect = CGRect(x: p.x - star.r, y: p.y - star.r,
                                   width: star.r * 2, height: star.r * 2)
@@ -151,21 +150,17 @@ private extension Color {
     }
 }
 
-/// The moon mark with a soft, breathing glow.
+/// The moon mark with a soft glow.
 struct GlowingMoon: View {
-    var armed: Bool
     var size: CGFloat = 30
 
     var body: some View {
         Image(systemName: "moon.stars.fill")
             .font(.system(size: size))
-            .foregroundStyle(.white.opacity(armed ? 0.9 : 0.5))
-            // Fixed blur radii on purpose: animating a shadow's RADIUS re-rasterizes
-            // the blur every frame, which is what made arming/disarming sluggish.
-            // Vary only opacity (cheap), so the glow still brightens when armed.
-            .shadow(color: .white.opacity(armed ? 0.5 : 0.12), radius: 9)
-            .shadow(color: Color(red: 0.5, green: 0.5, blue: 0.95).opacity(armed ? 0.6 : 0.18),
-                    radius: 16)
-            .animation(.easeInOut(duration: 0.3), value: armed)
+            .foregroundStyle(.white.opacity(0.9))
+            // Fixed blur radii on purpose: animating a shadow's radius
+            // re-rasterizes the blur every frame.
+            .shadow(color: .white.opacity(0.5), radius: 9)
+            .shadow(color: Color(red: 0.5, green: 0.5, blue: 0.95).opacity(0.6), radius: 16)
     }
 }

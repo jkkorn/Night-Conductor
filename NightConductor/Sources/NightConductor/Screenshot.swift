@@ -19,11 +19,8 @@ enum Screenshotter {
         app.finishLaunching()
 
         NightSkyView.hourOverride = hour // docs default to night (23)
-        // demoState writes the real `armed` pref (the views read it through
-        // @AppStorage). Put the user's own value back when we're done, so a
-        // render can never silently disarm the watch (security audit L5).
-        let previousArmed = UserDefaults.standard.object(forKey: "armed")
-        defer { UserDefaults.standard.set(previousArmed, forKey: "armed") }
+        // The look is read through @AppStorage, so set it for the render and
+        // put the user's own choice back when we're done.
         let previousLook = UserDefaults.standard.object(forKey: Look.key)
         defer { UserDefaults.standard.set(previousLook, forKey: Look.key) }
         if let look { UserDefaults.standard.set(look, forKey: Look.key) }

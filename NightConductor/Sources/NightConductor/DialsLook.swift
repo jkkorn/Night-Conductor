@@ -45,11 +45,13 @@ struct DialsLook: View {
     @ViewBuilder
     private var bestMoveCard: some View {
         let move = state.bestMove
+        let reading = state.providers.isEmpty
         VStack(alignment: .leading, spacing: Design.s) {
-            Text(move == nil ? "ALL GOOD" : "BEST MOVE NOW")
+            Text(reading ? "READING" : (move == nil ? "ALL GOOD" : "BEST MOVE NOW"))
                 .font(.system(.caption, design: .rounded)).fontWeight(.heavy).tracking(1)
                 .foregroundStyle(Color(red: 0.62, green: 0.85, blue: 0.82))
-            Text(move.map { "\($0.usage.provider.displayName): " + FreeResetLine.text($0) }
+            Text(reading ? "Reading your usage…"
+                 : move.map { "\($0.usage.provider.displayName): " + FreeResetLine.text($0) }
                  ?? "Every week has room. No free reset needs using.")
                 .font(.system(.body, design: .rounded)).fontWeight(.semibold)
                 .fixedSize(horizontal: false, vertical: true)

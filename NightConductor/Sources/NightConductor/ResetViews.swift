@@ -75,6 +75,10 @@ struct FreeResetsCard: View {
     var now = Date()
 
     var body: some View {
+        if !rows.isEmpty { card }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Free resets").font(.headline)
             VStack(alignment: .leading, spacing: Design.m) {

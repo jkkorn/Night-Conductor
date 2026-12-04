@@ -171,6 +171,18 @@ enum Screenshotter {
             .grok: BurnAssessment(evenPacePercent: 74, runsOutAt: nil, recentRate: nil, usualRate: nil,
                                   isBurningHot: false),
         ]
+        // Edge states, so every look can be checked where real users land.
+        switch name {
+        case "none":       // first launch: nothing read yet
+            state.usage = nil
+            state.providers = []
+            state.assessments = [:]
+        case "expired":    // Claude Code's sign-in lapsed
+            state.signInExpired = true
+        case "one":        // only Claude is readable
+            state.providers = [claude]
+        default: break
+        }
         state.lastTick = now
         return state
     }

@@ -31,11 +31,26 @@ struct LedgerLook: View {
             .padding(.bottom, Design.xs)
             Divider()
 
+            if rows.isEmpty {
+                Text("Reading your usage…").font(.callout).foregroundStyle(.secondary)
+                    .padding(.vertical, Design.m)
+            }
             ForEach(rows) { row in
                 ledgerRow(row)
                 Divider().opacity(0.6)
             }
+            if !rows.isEmpty { freeResets(rows) }
 
+            Divider().padding(.vertical, Design.m)
+            PopoverFooter(showSettings: $showSettings)
+        }
+        .padding(Design.l)
+        .frame(width: 340)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder
+    private func freeResets(_ rows: [PlannerRow]) -> some View {
             Text("Free resets").font(.caption).bold().foregroundStyle(.secondary)
                 .padding(.top, Design.l).padding(.bottom, Design.s)
             VStack(alignment: .leading, spacing: Design.m) {
@@ -57,13 +72,6 @@ struct LedgerLook: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
-
-            Divider().padding(.vertical, Design.m)
-            PopoverFooter(showSettings: $showSettings)
-        }
-        .padding(Design.l)
-        .frame(width: 340)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder

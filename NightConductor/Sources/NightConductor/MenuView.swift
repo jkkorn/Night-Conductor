@@ -66,7 +66,12 @@ struct MenuView: View {
         // Never in screenshot mode: docs must use curated demo data, not live.
         .onAppear {
             guard !state.isScreenshot else { return }
-            Task { await state.refreshUsage(force: !state.usageIsFresh()) }
+            Task {
+                // Re-read the local sources now (Grok Bot, Codex, Claude's
+                // Usage page): you may have just opened one of those apps.
+                state.lastLocalProviderRead = nil
+                await state.refreshUsage(force: !state.usageIsFresh())
+            }
         }
     }
 
@@ -189,13 +194,14 @@ struct ToolbarTextButton: View {
 /// open of the popover. Lives at the bottom of Settings.
 struct AboutSection: View {
     @EnvironmentObject var state: AppState
+    @State private var shareResult: String?
     @State private var historyCleared = false
 
     var body: some View {
         VStack(spacing: Design.s) {
             HStack {
                 Button("Share my AI week", systemImage: "square.and.arrow.up") {
-                    StatCardExporter.share(providers: state.providers)
+                    shareResult = StatCardExporter.share(providers: state.providers.filter { !$0.isResetSinceReading })
                 }
                 .disabled(state.providers.allSatisfy(\.isResetSinceReading))
                 Button(historyCleared ? "History cleared" : "Clear history",
@@ -204,9 +210,12 @@ struct AboutSection: View {
                     historyCleared = true
                 }
                 .disabled(historyCleared)
-                .help("Forget resumed session titles, keep-awake logs and usage samples on this Mac")
+                .help("Forget usage samples and Claude's stored free resets on this Mac")
             }
             .controlSize(.small)
+            if let shareResult {
+                Text(shareResult).font(.caption).foregroundStyle(.secondary)
+            }
             if !state.isScreenshot {  // the offscreen render has no bundle version
                 Text("Night Conductor \(UpdateChecker.currentVersion)")
                     .foregroundStyle(.secondary)
@@ -332,6 +341,13 @@ struct SettingsPane: View {
 struct ClaudePageSetting: View {
     @AppStorage(ClaudeUsagePage.enabledKey) private var enabled = false
     @State private var trusted = ClaudeUsagePage.isTrusted
+    @State private var status = ClaudeUsagePage.lastStatus
+
+    private var statusText: String {
+        guard status == .read, let page = ClaudeUsagePage.stored(now: Date()) else { return status.sentence }
+        return "Read from Claude's Usage page at \(page.readAt.formatted(date: .abbreviated, time: .shortened)): "
+            + "\(page.resets.count) free reset\(page.resets.count == 1 ? "" : "s")."
+    }
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -345,11 +361,20 @@ struct ClaudePageSetting: View {
             Text("Uses macOS Accessibility to read only the Claude app, only lines that look like usage (\"Weekly reset\", \"Expires Dec 10\"), only while you have its Usage page open. Everything else is ignored on the spot. Nothing is stored except reset names and dates, and nothing leaves your Mac. Turning this off forgets them.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if enabled {
+                Label(statusText, systemImage: status == .read ? "checkmark.circle.fill" : "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(status == .read ? Color.green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if enabled && !trusted {
                 Button("Allow Accessibility…") { ClaudeUsagePage.requestAccess() }
                     .controlSize(.small)
             }
         }
-        .onReceive(timer) { _ in trusted = ClaudeUsagePage.isTrusted }
+        .onReceive(timer) { _ in
+            trusted = ClaudeUsagePage.isTrusted
+            status = trusted ? ClaudeUsagePage.lastStatus : .notAllowed
+        }
     }
 }

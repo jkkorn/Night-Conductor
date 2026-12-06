@@ -49,16 +49,45 @@ enum ClaudeUsagePage {
 
     /// Usage-shaped lines from the Claude app's window, or nil when it's off,
     /// not allowed, or Claude isn't running. Blocking: call off the main thread.
+    /// Why the last attempt did or didn't read anything, shown in Settings
+    /// so a silent failure is never a mystery.
+    enum Status: String {
+        case off, notAllowed, claudeNotRunning, pageNotOpen, read
+        var sentence: String {
+            switch self {
+            case .off: return "Off."
+            case .notAllowed: return "macOS hasn't allowed Accessibility for Night Conductor yet."
+            case .claudeNotRunning: return "Waiting for the Claude app to be open."
+            case .pageNotOpen: return "Open Claude's Settings, then Usage. It's read within a few seconds."
+            case .read: return "Read from Claude's Usage page"
+            }
+        }
+    }
+    static let statusKey = "claudeUsagePageStatus"
+
+    static var lastStatus: Status {
+        Status(rawValue: UserDefaults.standard.string(forKey: statusKey) ?? "") ?? .off
+    }
+
+    static func record(_ status: Status) { UserDefaults.standard.set(status.rawValue, forKey: statusKey) }
+
     static func readLines() -> [String]? {
-        guard isEnabled, isTrusted,
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-        else { return nil }
+        guard isEnabled else { record(.off); return nil }
+        guard isTrusted else { record(.notAllowed); return nil }
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        else { record(.claudeNotRunning); return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        // Electron builds its accessibility tree only when asked.
+        // Electron builds its accessibility tree only when asked, and the
+        // first time it takes a moment: ask, and look again if it's empty.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         var kept: [String] = []
-        var visited = 0
-        walk(root, depth: 0, visited: &visited, kept: &kept)
+        for attempt in 0..<3 {
+            kept = []
+            var visited = 0
+            walk(root, depth: 0, visited: &visited, kept: &kept)
+            if kept.contains("Your usage") || attempt == 2 { break }
+            Thread.sleep(forTimeInterval: 0.6)
+        }
         return kept
     }
 

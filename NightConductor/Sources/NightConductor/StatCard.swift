@@ -127,13 +127,24 @@ enum StatCardExporter {
         return (try? png.write(to: url, options: [.atomic])) != nil
     }
 
-    /// Render this week's real usage to ~/Downloads and reveal it.
-    static func share(providers: [ProviderUsage], now: Date = Date()) {
-        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-        guard let url = uniqueDestination(in: downloads, now: now) else { return }
-        if render(providers: providers, asOf: now, to: url) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
+    /// Render this week's real usage, copy the image to the clipboard, and
+    /// open it in Preview (to save or share). Written to the app's own
+    /// temporary folder: writing to Downloads needs a macOS permission a
+    /// menu bar app can't reliably ask for, which made this silently fail.
+    /// Returns what happened, for the button to say.
+    @discardableResult
+    static func share(providers: [ProviderUsage], now: Date = Date()) -> String {
+        guard !providers.isEmpty else { return "Nothing to share yet: no usage has been read." }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NightConductor", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let url = uniqueDestination(in: folder, now: now),
+              render(providers: providers, asOf: now, to: url),
+              let image = NSImage(contentsOf: url)
+        else { return "Couldn't make the image. Try again in a moment." }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+        NSWorkspace.shared.open(url)
+        return "Copied to your clipboard and opened in Preview."
     }
 
     /// A timestamped name nothing occupies yet, not even a dangling symlink

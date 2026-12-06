@@ -22,8 +22,13 @@ extension AppState {
             }.value
             cachedLocalProviders = local
             otherAITools = others
-            if let pageLines, let reading = ClaudeUsagePage.parse(pageLines, now: now) {
-                ClaudeUsagePage.store(reading, readAt: now)
+            if let pageLines {
+                if let reading = ClaudeUsagePage.parse(pageLines, now: now) {
+                    ClaudeUsagePage.store(reading, readAt: now)
+                    ClaudeUsagePage.record(.read)
+                } else {
+                    ClaudeUsagePage.record(.pageNotOpen)
+                }
             }
         }
 
@@ -39,9 +44,17 @@ extension AppState {
             }
             if !claudeRows.isEmpty { claudeRows[0].freeResets = page.resets }
         }
+        // Claude never just disappears: with no reading at all (an expired
+        // sign-in at launch), it shows as "No reading yet".
+        if claudeRows.isEmpty, signInExpired {
+            var none = ProviderUsage(provider: .claude, source: "Claude Code", plan: nil,
+                                     weekly: UsageWindow(utilization: 0, resetsAt: nil), readAt: now)
+            none.isResetSinceReading = true
+            claudeRows = [none]
+        }
         let raw = claudeRows + cachedLocalProviders
         var log = sampleLog
-        for reading in raw where (reading.weekly.resetsAt ?? .distantFuture) > now {
+        for reading in raw where !reading.isResetSinceReading && (reading.weekly.resetsAt ?? .distantFuture) > now {
             log = log.appending(UsageSample(at: reading.readAt, percent: reading.weekly.utilization,
                                             resetsAt: reading.weekly.resetsAt), for: reading.provider)
         }

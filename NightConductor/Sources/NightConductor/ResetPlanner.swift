@@ -142,6 +142,31 @@ enum ResetPlanner {
     }
 
     /// One plain sentence per advice. No em dashes, ever.
+    /// Your average daily use so far this week, once there's a day of it.
+    static func dailyPace(_ usage: ProviderUsage, now: Date) -> Double? {
+        guard let start = usage.windowStart else { return nil }
+        let days = now.timeIntervalSince(start) / 86_400
+        guard days >= 1 else { return nil }
+        return usage.weekly.utilization / days
+    }
+
+    /// The same sentence, checked against your real pace: spending advice
+    /// you'd need to triple your pace to follow is said as what it is.
+    static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date, usage: ProviderUsage?) -> String {
+        if case .spendThenRedeem(let r, let deadline, let room) = advice, let usage,
+           let pace = dailyPace(usage, now: now) {
+            let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
+            let needed = room / days
+            if needed > max(2 * pace, pace + 10) {
+                func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+                return "Free reset \(expiryFact(r, deadline: deadline, when: when)). At your pace (about "
+                    + "\(SafeNumber.int(pace))% a day) you won't use the \(SafeNumber.int(room))% left before "
+                    + "\(when(deadline)), so it will likely go unused. If a big job comes up, use it then."
+            }
+        }
+        return sentence(advice, provider: provider, now: now)
+    }
+
     static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date) -> String {
         func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
         func plural(_ n: Int) -> String { n == 1 ? "1 free reset" : "\(n) free resets" }

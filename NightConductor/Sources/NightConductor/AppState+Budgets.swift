@@ -91,7 +91,7 @@ extension AppState {
             else { continue }
             sent[id] = now
             Notifications.postResetLapse(provider: row.usage.provider,
-                                         body: ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now))
+                                         body: ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage))
             log("Reminded: \(row.usage.provider.displayName) free reset lapses soon")
         }
         if sent != stored { UserDefaults.standard.set(sent, forKey: key) }

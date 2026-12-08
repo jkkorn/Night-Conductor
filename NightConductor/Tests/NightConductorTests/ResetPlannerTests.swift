@@ -279,3 +279,36 @@ final class MenuBarReadingTests: XCTestCase {
         XCTAssertTrue(MenuBarReading.of(claude(42, resetsIn: 3 * 86_400, readAgo: 2 * 86_400), signInExpired: false, now: now).isDimmed)
     }
 }
+
+/// design-review FINDING-002: advice must fit the user's real pace.
+final class RealisticAdviceTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day: TimeInterval = 86_400
+
+    // The live case: 23% used 5.3 days in (about 4% a day); 77% left with 1.7
+    // days to go would need 46% a day. Say it will likely go unused.
+    func testUnreachableSpendSaysLikelyUnused() {
+        let renews = now.addingTimeInterval(1.7 * day)
+        var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
+                              weekly: UsageWindow(utilization: 23, resetsAt: renews), readAt: now)
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: renews.addingTimeInterval(2.4 * day))
+        u.freeResets = [r]
+        let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
+        let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
+        XCTAssertTrue(s.contains("likely go unused"), s)
+        XCTAssertTrue(s.contains("4% a day"), s)
+        XCTAssertFalse(s.contains("46% a day"), s)
+    }
+
+    // A reachable target keeps the plain spend-then-redeem advice.
+    func testReachableSpendKeepsThePlan() {
+        let renews = now.addingTimeInterval(3 * day)
+        var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
+                              weekly: UsageWindow(utilization: 70, resetsAt: renews), readAt: now)
+        u.freeResets = [FreeReset(id: "a", title: "Full reset", expiresAt: renews)]
+        let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
+        let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
+        XCTAssertTrue(s.contains("Use the 30%"), s)
+        XCTAssertFalse(s.contains("unused"), s)
+    }
+}

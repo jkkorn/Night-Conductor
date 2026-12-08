@@ -72,7 +72,7 @@ enum Main {
                     print("  free reset \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "unknown")")
                 }
                 print("  plan: " + ResetPlanner.sentence(ResetPlanner.advice(for: shown, runsOutAt: a.runsOutAt, now: now),
-                                                         provider: shown.provider, now: now))
+                                                         provider: shown.provider, now: now, usage: shown))
             }
             print("Other AI tools without usage data: \(InstalledAITools.detectWithoutUsage())")
             return

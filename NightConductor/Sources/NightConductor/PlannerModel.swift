@@ -100,7 +100,7 @@ enum FreeResetLine {
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)
         }
-        return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now)
+        return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage)
     }
 }
 

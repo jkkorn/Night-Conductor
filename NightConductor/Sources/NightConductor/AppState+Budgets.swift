@@ -46,6 +46,9 @@ extension AppState {
         }
         // Claude never just disappears: with no reading at all (an expired
         // sign-in at launch), it shows as "No reading yet".
+        if signInExpired, !claudeRows.isEmpty, claudeRows[0].source != "Claude app" {
+            claudeRows[0].cannotRefresh = true
+        }
         if claudeRows.isEmpty, signInExpired {
             var none = ProviderUsage(provider: .claude, source: "Claude Code", plan: nil,
                                      weekly: UsageWindow(utilization: 0, resetsAt: nil), readAt: now)

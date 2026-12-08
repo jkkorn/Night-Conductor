@@ -27,7 +27,7 @@ final class UsageLanguageTests: XCTestCase {
     func testOnTrackSentenceMatchesClaudesPhrasing() {
         let s = PaceStatus.of(usage(20), assessment()).sentence(usage: usage(20), assessment: assessment(), now: now)
         XCTAssertTrue(s.hasPrefix("On track."), s)
-        XCTAssertTrue(s.contains("reset with room to spare"), s)
+        XCTAssertTrue(s.contains("renewal with room to spare"), s)
     }
 
     func testEverySentenceAvoidsRemainingLanguageAndDashes() {
@@ -67,7 +67,7 @@ final class UsageLanguageTests: XCTestCase {
         let a = assessment(runOut: runOut)
         let s = PaceStatus.runsOut(runOut).sentence(usage: usage(70), assessment: a, now: now)
         XCTAssertTrue(s.contains("use it all by"), s)
-        XCTAssertTrue(s.contains("about 2 days before it resets"), s)
+        XCTAssertTrue(s.contains("about 2 days before it renews"), s)
         XCTAssertFalse(s.contains("100% used"), s)
         XCTAssertFalse(s.contains(", before"), s)
     }

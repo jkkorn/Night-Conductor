@@ -49,7 +49,7 @@ final class LookCopyTests: XCTestCase {
 
     func testDialLabelSaysUnknownResetTime() {
         let label = DialsAccessibility.label(row(.grok, used: 40, resetsIn: nil), now: now)
-        XCTAssertEqual(label, "Grok: 40% used, reset time unknown")
+        XCTAssertEqual(label, "Grok: 40% used, renewal time unknown")
         XCTAssertFalse(label.contains("resets now"))
     }
 

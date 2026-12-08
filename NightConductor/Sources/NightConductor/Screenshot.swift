@@ -181,6 +181,9 @@ enum Screenshotter {
             state.assessments = [:]
         case "expired":    // Claude Code's sign-in lapsed
             state.signInExpired = true
+            if let i = state.providers.firstIndex(where: { $0.provider == .claude }) {
+                state.providers[i].cannotRefresh = true   // as refreshBudgets does live
+            }
         case "one":        // only Claude is readable
             state.providers = [claude]
         default: break

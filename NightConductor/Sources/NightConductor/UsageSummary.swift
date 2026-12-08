@@ -24,7 +24,7 @@ enum UsageSummary {
             case .runsOut: problems.append("\(name) will run out before it resets.")
             case .burningHot: problems.append("\(name) is burning fast.")
             case .stale: problems.append("\(name)\u{2019}s reading is out of date.")
-            case .resetSinceReading: problems.append("\(name) reset since its last reading.")
+            case .resetSinceReading: problems.append("\(name)\u{2019}s week renewed; open \(name) to update it.")
             }
         }
         guard !problems.isEmpty else { return allOnTrack(count: onTrack.count) }

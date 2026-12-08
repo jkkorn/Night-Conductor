@@ -118,7 +118,7 @@ struct PopoverFooter: View {
                 .accessibilityIdentifier("settingsButton")
                 Spacer()
                 if let tick = state.lastTick {
-                    Text("Updated \(tick.formatted(date: .omitted, time: .shortened))")
+                    Text("\(state.providers.isEmpty ? "Checked" : "Updated") \(tick.formatted(date: .omitted, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                 }

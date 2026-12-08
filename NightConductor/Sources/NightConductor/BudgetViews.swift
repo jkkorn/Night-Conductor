@@ -28,7 +28,7 @@ enum PaceStatus: Equatable {
     static func of(_ usage: ProviderUsage, _ a: BurnAssessment, now: Date = Date()) -> PaceStatus {
         if usage.isResetSinceReading { return .resetSinceReading }
         // An old reading can't support a forecast; say it's old instead.
-        if now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter { return .stale(usage.readAt) }
+        if now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter || usage.cannotRefresh { return .stale(usage.readAt) }
         // Spent: forecasts and "ease off" are moot until the reset.
         if usage.weekly.utilization >= 100 { return .atLimit }
         if a.isBurningHot { return .burningHot }
@@ -48,15 +48,15 @@ enum PaceStatus: Equatable {
         let early = gap >= 36 * 3600
             ? "about \(SafeNumber.int(gap / 86_400)) days"
             : "about \(max(1, SafeNumber.int(gap / 3600))) hours"
-        return "use it all by \(when), \(early) before it resets"
+        return "use it all by \(when), \(early) before it renews"
     }
 
     func sentence(usage: ProviderUsage, assessment a: BurnAssessment, now: Date = Date()) -> String {
-        let reset = usage.weekly.resetsAt.map { Self.possessiveDay($0, now: now) + " reset" } ?? "the reset"
+        let reset = usage.weekly.resetsAt.map { Self.possessiveDay($0, now: now) + " renewal" } ?? "the renewal"
         switch self {
         case .atLimit:
             guard let resets = usage.weekly.resetsAt, resets > now else {
-                return "At the weekly limit. It comes back at the reset."
+                return "At the weekly limit. It comes back when the week renews."
             }
             return "At the weekly limit. It comes back "
                 + "\(resets.formatted(.dateTime.weekday(.wide).hour().minute())), \(ResetWatch.countdown(to: resets, now: now))."
@@ -78,7 +78,7 @@ enum PaceStatus: Equatable {
             return "Last reading \(readAt.formatted(.dateTime.weekday(.wide))) at "
                 + "\(readAt.formatted(date: .omitted, time: .shortened)). Open \(usage.source) to refresh."
         case .resetSinceReading:
-            return "Your week reset since \(usage.source) last checked. Open \(usage.source) to refresh."
+            return "Your week renewed since \(usage.source) last checked. Open \(usage.source) to update it."
         case .unknown:
             return "Learning your pace. Check back in a few hours."
         }
@@ -262,13 +262,11 @@ struct ProviderBudgetRow: View {
                 ProviderIcon(provider: usage.provider)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 Text(usage.provider.displayName).font(.headline)
-                if let plan = usage.plan {
+                if let plan = usage.plan, !plan.localizedCaseInsensitiveContains(usage.provider.displayName) {
                     Text(plan).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Design.s)
-                if let source = sourceNote {
-                    Text(source).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+
                 if let onCollapse {
                     Button("Hide details", systemImage: "chevron.down", action: onCollapse)
                         .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -317,7 +315,7 @@ struct ProviderBudgetRow: View {
         var text = "\(usage.provider.displayName): \(amount) this week. "
             + status.sentence(usage: usage, assessment: assessment, now: now)
         if let resets = usage.weekly.resetsAt {
-            text += " Resets \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))."
+            text += " Renews \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))."
         }
         return text
     }
@@ -351,7 +349,7 @@ private struct LimitRow: View {
                 GlowBar(value: window.utilization, tint: tint, height: height)
             }
             if showsReset, !isUnknown, let resets = window.resetsAt {
-                Text("Resets \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))")
+                Text("Renews \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

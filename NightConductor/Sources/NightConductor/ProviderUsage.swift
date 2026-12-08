@@ -40,6 +40,13 @@ struct ProviderUsage: Equatable, Identifiable, Sendable {
     var explicitStart: Date? = nil
     /// The reading predates a reset we've since passed (see `normalized`).
     var isResetSinceReading = false
+    /// The source can't refresh this reading right now (Claude's sign-in
+    /// expired): shown as an old reading everywhere, never "on track".
+    var cannotRefresh = false
+    /// Old enough (or unrefreshable) that it shouldn't be presented as now.
+    func isOld(now: Date = Date()) -> Bool {
+        cannotRefresh || now.timeIntervalSince(readAt) > 24 * 3600
+    }
     /// Free resets the account has been granted and not yet used, each with
     /// its expiry when the source reports one. Shown and planned around,
     /// never redeemed for you: spending one is your call.

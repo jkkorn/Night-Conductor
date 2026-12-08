@@ -32,7 +32,7 @@ struct DialsLook: View {
             }
             if let claude = rows.first(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
                 VStack(alignment: .leading, spacing: Design.xs) {
-                    let name = Text("Claude:").bold().foregroundStyle(Self.terracotta)
+                    let name = Text("Claude free resets:").bold().foregroundStyle(Self.terracotta)
                     Text("\(name) \(FreeResetLine.text(claude))")
                     Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
                 }
@@ -107,9 +107,9 @@ struct DialsCard: Equatable {
         }
         // Old or missing readings: say so rather than "all good".
         if ranked.contains(where: { $0.status.isInformational }) {
-            return DialsCard(title: "CHECK", sentence: UsageSummary.headline(rows.map { ($0.usage, $0.assessment) }, now: now))
+            return DialsCard(title: "HEADS UP", sentence: UsageSummary.headline(rows.map { ($0.usage, $0.assessment) }, now: now))
         }
-        return DialsCard(title: "ALL GOOD", sentence: "Every week has room. No free reset needs using.")
+        return DialsCard(title: "ALL GOOD", sentence: "Every week has room.")
     }
 }
 
@@ -118,7 +118,7 @@ enum DialsAccessibility {
     static func label(_ row: PlannerRow, now: Date = Date()) -> String {
         let used = row.usage.isResetSinceReading ? "no reading" : UsageWording.used(row.usage.weekly.utilization)
         let reset = row.usage.weekly.resetsAt.map { "resets \(ResetWatch.countdown(to: $0, now: now))" }
-            ?? "reset time unknown"
+            ?? "renewal time unknown"
         let note = row.status.shortNote.map { ". \($0)" } ?? ""
         return "\(row.usage.provider.displayName): \(used), \(reset)\(note)"
     }
@@ -131,7 +131,7 @@ private struct Dial: View {
     let row: PlannerRow
 
     private var warning: Bool { row.status.warningTint != nil }
-    private var isOld: Bool { Date().timeIntervalSince(row.usage.readAt) > UsageSummary.staleAfter }
+    private var isOld: Bool { row.usage.isOld() }
 
     var body: some View {
         VStack(spacing: Design.xs) {
@@ -169,6 +169,6 @@ private struct Dial: View {
         if warning, let note = row.status.shortNote { return "⚠︎ " + note.lowercased() }
         if isOld { return "old reading" }
         guard let resets = row.usage.weekly.resetsAt else { return "reset time unknown" }
-        return "resets " + ResetWatch.countdown(to: resets, now: Date())
+        return "renews " + ResetWatch.countdown(to: resets, now: Date())
     }
 }

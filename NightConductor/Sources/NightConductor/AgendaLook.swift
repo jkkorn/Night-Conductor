@@ -24,7 +24,8 @@ struct AgendaLook: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text((row.status.warningTint != nil ? "! " : "")
                              + "\(row.usage.provider.displayName.lowercased()) "
-                             + (row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%"))
+                             + (row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%")
+                             + (row.usage.isOld() && !row.usage.isResetSinceReading ? " (old)" : ""))
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(row.status.warningTint != nil ? Self.amber : Self.paper.opacity(0.8))
                         Capsule().fill(Self.paper.opacity(0.15)).frame(width: 44, height: 3)
@@ -49,7 +50,7 @@ struct AgendaLook: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(SignInNotice.sentence)
             }
-            nowLine
+            if !state.nothingToRead { nowLine }
             if state.nothingToRead {
                 NothingToReadView().foregroundStyle(Self.paper)
             } else if events.isEmpty {
@@ -103,7 +104,7 @@ struct AgendaLook: View {
     private func line(_ e: PlannerEvent) -> String {
         let name = e.provider.displayName.lowercased()
         switch e.kind {
-        case .weekResets: return "\(name) week resets (\(ResetWatch.short(to: e.date)))"
+        case .weekResets: return "\(name) week renews (\(ResetWatch.short(to: e.date)))"
         case .runsOut: return "\(name) runs out"
         case .redeemBy: return "last moment to use \(name)'s free reset"
         case .resetExpires: return "\(name) free reset expires"

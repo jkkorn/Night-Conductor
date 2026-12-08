@@ -36,7 +36,7 @@ struct LedgerLook: View {
                 Text("Night Conductor").font(.headline)
                 Spacer()
                 if let next = state.nextRenewal {
-                    Text("Next reset: \(next.provider.displayName) \(ResetWatch.countdown(to: next.date, now: Date()))")
+                    Text("\(next.provider.displayName) renews \(ResetWatch.countdown(to: next.date, now: Date()))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -44,14 +44,16 @@ struct LedgerLook: View {
 
             if state.claudeReadingIsStale { signInNotice.padding(.bottom, Design.m) }
 
+            if !rows.isEmpty {
             HStack {
                 Text("Account").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Used").frame(width: usedWidth, alignment: .leading)
-                Text("Resets").frame(width: resetsWidth, alignment: .leading)
+                Text("Renews").frame(width: resetsWidth, alignment: .leading)
             }
             .font(.caption).foregroundStyle(.secondary)
             .padding(.bottom, Design.xs)
             Divider()
+            }
 
             if rows.isEmpty {
                 Group {
@@ -93,7 +95,7 @@ struct LedgerLook: View {
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable > 0 ? "\(row.usage.freeResetsAvailable) available" : "none visible")")
+                        Text("\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable > 0 ? "\(row.usage.freeResetsAvailable) available" : (row.usage.provider == .claude ? "unknown" : "none"))")
                             .font(.callout)
                         Text(FreeResetLine.text(row))
                             .font(.caption)
@@ -119,7 +121,7 @@ struct LedgerLook: View {
             HStack(alignment: .firstTextBaseline) {
                 HStack(spacing: Design.xs) {
                     Text(row.usage.provider.displayName).font(.callout).bold()
-                    if let plan = row.usage.plan {
+                    if let plan = row.usage.plan, !plan.localizedCaseInsensitiveContains(row.usage.provider.displayName) {
                         Text(plan).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -143,24 +145,27 @@ struct LedgerLook: View {
             GeometryReader { geo in
                 Capsule().fill(Color.primary.opacity(0.1))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(warn ?? .accentColor)
+                        Capsule().fill(warn ?? (row.usage.isOld() ? Color.secondary : .accentColor))
                             .frame(width: geo.size.width * min(row.usage.weekly.utilization, 100) / 100)
                     }
             }
             .frame(height: 3)
+            if let note = row.status.shortNote {
+                Label(note, systemImage: row.status.symbol)
+                    .font(.caption).foregroundStyle(Self.textTint(warn) ?? .secondary)
+            }
             if row.usage.provider == .claude, let scoped = state.usage?.scopedWeekly {
                 HStack {
                     Text(scoped.modelName).font(.caption).padding(.leading, Design.l)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text("\(Int(scoped.window.utilization.rounded()))%")
                         .font(.caption.monospacedDigit()).frame(width: usedWidth, alignment: .leading)
-                    Text("same week").font(.caption).foregroundStyle(.secondary)
+                    Text(UsageSummary.showsOwnReset(scoped.window.resetsAt, weekly: row.usage.weekly.resetsAt)
+                         ? (scoped.window.resetsAt?.formatted(.dateTime.weekday(.abbreviated).hour().minute()) ?? "")
+                         : "same renewal")
+                        .font(.caption).foregroundStyle(.secondary)
                         .frame(width: resetsWidth, alignment: .leading)
                 }
-            }
-            if let note = row.status.shortNote {
-                Label(note, systemImage: row.status.symbol)
-                    .font(.caption).foregroundStyle(Self.textTint(warn) ?? .secondary)
             }
         }
         .padding(.vertical, Design.s)

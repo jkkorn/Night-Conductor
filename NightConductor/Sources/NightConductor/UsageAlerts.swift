@@ -59,7 +59,7 @@ enum UsageAlerts {
                 provider: usage.provider, kind: .burningHot,
                 title: "\(name): burning faster than usual",
                 body: "You used about \(SafeNumber.int(recent))% of your weekly \(name) budget in the last hour"
-                    + "\(multiple). \(used)% used, resets \(stamp(resets)).",
+                    + "\(multiple). \(used)% used, renews \(stamp(resets)).",
                 dedupeKey: "hot.\(usage.provider.rawValue)"
             ))
         }
@@ -67,7 +67,7 @@ enum UsageAlerts {
         if settings.runOut, let runOut = assessment.runsOutAt {
             alerts.append(UsageAlert(
                 provider: usage.provider, kind: .runOutBeforeReset,
-                title: "\(name): on track to run out before reset",
+                title: "\(name): on track to run out before the week renews",
                 body: "At this pace you\u{2019}ll \(PaceStatus.runOutPhrase(runOut, resets: resets)). "
                     + "\(used)% used so far.",
                 dedupeKey: "runout.\(usage.provider.rawValue).\(SafeNumber.int(resets.timeIntervalSince1970 / 3600, .towardZero))"

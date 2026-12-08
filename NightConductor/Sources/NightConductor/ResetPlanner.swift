@@ -123,6 +123,14 @@ enum ResetPlanner {
         return sent.contains(key) ? nil : key
     }
 
+    /// The last moment to use a free reset, when the advice has one.
+    static func deadline(of advice: ResetAdvice) -> Date? {
+        switch advice {
+        case .spendThenRedeem(_, let d, _), .redeemNow(_, let d), .redeemWhenOut(_, _, let d): return d
+        default: return nil
+        }
+    }
+
     /// A free reset that will go unused unless you act within two days:
     /// worth a warm color, not just a tip.
     static func needsAttentionSoon(_ advice: ResetAdvice, now: Date) -> Bool {
@@ -185,7 +193,7 @@ enum ResetPlanner {
             let p = usage.provider
             let name = p.displayName
             if let renews = usage.weekly.resetsAt, renews > now {
-                events.append(PlannerEvent(date: renews, provider: p, kind: .weekResets, text: "\(name) week resets"))
+                events.append(PlannerEvent(date: renews, provider: p, kind: .weekResets, text: "\(name) week renews"))
             }
             if let out = runsOutAt, out > now {
                 events.append(PlannerEvent(date: out, provider: p, kind: .runsOut, text: "\(name) runs out"))

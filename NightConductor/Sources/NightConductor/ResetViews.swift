@@ -13,11 +13,19 @@ struct WeekTimeline: View {
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
     }
 
-    private func renewals(on day: Date) -> [(ProviderID, Date)] {
-        rows.compactMap { r in
-            guard let d = r.usage.weekly.resetsAt, d > now, calendar.isDate(d, inSameDayAs: day) else { return nil }
-            return (r.usage.provider, d)
-        }.sorted { $0.1 < $1.1 }
+    /// What happens on a day: weekly renewals, and the last moment to use
+    /// a free reset (a gift), soonest first.
+    private func events(on day: Date) -> [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] {
+        var out: [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] = []
+        for r in rows {
+            if let d = r.usage.weekly.resetsAt, d > now, calendar.isDate(d, inSameDayAs: day) {
+                out.append(("renew-\(r.usage.provider.rawValue)", r.usage.provider, d, false))
+            }
+            if let d = ResetPlanner.deadline(of: r.advice), d > now, calendar.isDate(d, inSameDayAs: day) {
+                out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
+            }
+        }
+        return out.sorted { $0.date < $1.date }
     }
 
     var body: some View {
@@ -29,11 +37,20 @@ struct WeekTimeline: View {
                         .font(.caption2).bold()
                         .foregroundStyle(isToday ? .primary : .secondary)
                         .lineLimit(1).minimumScaleFactor(0.8)
-                    ForEach(renewals(on: day), id: \.0) { provider, date in
+                    ForEach(events(on: day), id: \.id) { event in
                         VStack(spacing: 1) {
-                            ProviderIcon(provider: provider, size: 16)
-                            Text(date.formatted(date: .omitted, time: .shortened))
+                            ZStack(alignment: .bottomTrailing) {
+                                ProviderIcon(provider: event.provider, size: 16)
+                                if event.isDeadline {
+                                    Image(systemName: "gift.fill").font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.orange)
+                                        .padding(1.5).background(.black, in: .circle)
+                                        .offset(x: 5, y: 4)
+                                }
+                            }
+                            Text(event.date.formatted(.dateTime.hour().minute()))
                                 .font(.caption2).monospacedDigit()
+                                .foregroundStyle(event.isDeadline ? Color.orange : .primary)
                                 .lineLimit(1).minimumScaleFactor(0.7)
                         }
                     }
@@ -46,8 +63,11 @@ struct WeekTimeline: View {
         .padding(4)
         .background(.white.opacity(0.04), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rows.compactMap { r in
-            r.usage.weekly.resetsAt.map { "\(r.usage.provider.displayName) resets \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" }
+        .accessibilityLabel(rows.flatMap { r -> [String] in
+            let name = r.usage.provider.displayName
+            return [r.usage.weekly.resetsAt.map { "\(name) renews \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" },
+                    ResetPlanner.deadline(of: r.advice).map { "Last moment to use \(name)'s free reset: \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" }]
+                .compactMap { $0 }
         }.joined(separator: ". "))
     }
 }
@@ -88,7 +108,7 @@ struct FreeResetRow: View {
                 ProviderIcon(provider: row.usage.provider, size: 16)
                 Text(row.usage.provider.displayName).font(.callout).bold()
                 if row.usage.freeResetsAvailable > 0 {
-                    Label("\(row.usage.freeResetsAvailable)", systemImage: "gift.fill")
+                    Label(row.usage.freeResetsAvailable == 1 ? "1 free reset" : "\(row.usage.freeResetsAvailable) free resets", systemImage: "gift.fill")
                         .font(.caption).foregroundStyle(.green)
                         .accessibilityLabel("\(row.usage.freeResetsAvailable) free resets")
                 }

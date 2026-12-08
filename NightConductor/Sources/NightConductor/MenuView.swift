@@ -160,7 +160,7 @@ struct MenuView: View {
         guard let (provider, date) = next else {
             return state.nothingToRead ? "Nothing to read yet" : "Reading your usage…"
         }
-        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))"
+        return "\(provider.provider.displayName) renews \(ResetWatch.countdown(to: date, now: Date()))"
     }
 
     /// Every AI subscription we can read, one card each (BudgetViews.swift).
@@ -229,6 +229,7 @@ struct AboutSection: View {
     @EnvironmentObject var state: AppState
     @State private var shareResult: String?
     @State private var historyCleared = false
+    @State private var confirmingClear = false
 
     var body: some View {
         VStack(spacing: Design.s) {
@@ -237,11 +238,21 @@ struct AboutSection: View {
                     shareResult = StatCardExporter.share(providers: state.providers.filter { !$0.isResetSinceReading })
                 }
                 .disabled(state.providers.allSatisfy(\.isResetSinceReading))
-                Button(historyCleared ? "History cleared" : "Clear history",
+                // Two steps: the first click asks, the second clears. No alert
+                // (a modal alert closes a menu bar popover on some systems).
+                Button(historyCleared ? "History cleared"
+                       : confirmingClear ? "Click again to clear" : "Clear history",
                        systemImage: historyCleared ? "checkmark" : "trash") {
-                    state.clearLocalHistory()
-                    historyCleared = true
+                    if confirmingClear {
+                        state.clearLocalHistory()
+                        historyCleared = true
+                        confirmingClear = false
+                    } else {
+                        confirmingClear = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { confirmingClear = false }
+                    }
                 }
+                .tint(confirmingClear ? .red : nil)
                 .disabled(historyCleared)
                 .help("Forget usage samples and Claude's stored free resets on this Mac")
             }
@@ -304,16 +315,16 @@ struct SettingsPane: View {
                     .padding(.leading, 18)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Toggle("Warn me if I'll run out before a reset", isOn: $alertRunOut)
+            Toggle("Warn me if I'll run out before my week renews", isOn: $alertRunOut)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Toggle("Tell me when a week resets", isOn: $alertWeekReset)
+            Toggle("Tell me when a week renews", isOn: $alertWeekReset)
                 .font(.caption)
                 .toggleStyle(.checkbox)
             Toggle("Remind me the day before a free reset would go unused", isOn: $alertResetLapse)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Text("Covers every account above. Each alert is sent once: run-out and reset once per week, burning fast at most every 3 hours.")
+            Text("Covers Claude, ChatGPT and Grok. Each alert is sent once: run-out and renewal once per week, burning fast at most every 3 hours.")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Launch at login", isOn: $launchAtLogin)
@@ -330,7 +341,6 @@ struct SettingsPane: View {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
                 }
-            Divider()
             Divider().opacity(0.4)
             HStack {
                 if !state.isScreenshot {  // the offscreen render has no bundle version

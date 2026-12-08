@@ -17,12 +17,19 @@ struct WeekTimeline: View {
     /// a free reset (a gift), soonest first.
     private func events(on day: Date) -> [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] {
         var out: [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] = []
+        // (tuple fields are mutable through the array index below)
         for r in rows {
             if let d = r.usage.weekly.resetsAt, d > now, calendar.isDate(d, inSameDayAs: day) {
                 out.append(("renew-\(r.usage.provider.rawValue)", r.usage.provider, d, false))
             }
             if let d = ResetPlanner.deadline(of: r.advice), d > now, calendar.isDate(d, inSameDayAs: day) {
-                out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
+                // Same moment as this account's renewal: one icon, badged,
+                // not the same app twice at the same time.
+                if let i = out.firstIndex(where: { $0.provider == r.usage.provider && abs($0.date.timeIntervalSince(d)) < 120 }) {
+                    out[i].isDeadline = true
+                } else {
+                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
+                }
             }
         }
         return out.sorted { $0.date < $1.date }

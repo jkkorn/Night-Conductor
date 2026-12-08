@@ -57,7 +57,7 @@ final class UsageLanguageTests: XCTestCase {
                                     readAt: now)
         let a = BurnForecast.assess(usage: chatgpt, samples: [], now: now)
         XCTAssertNil(a.runsOutAt, "8h short of a reset 5 days out must not raise a run-out warning")
-        XCTAssertEqual(PaceStatus.of(chatgpt, a), .close)
+        XCTAssertEqual(PaceStatus.of(chatgpt, a, now: now), .close)
         let s = PaceStatus.close.sentence(usage: chatgpt, assessment: a, now: now)
         XCTAssertTrue(s.hasPrefix("On track, but close."), s)
     }
@@ -85,4 +85,18 @@ final class UsageLanguageTests: XCTestCase {
         XCTAssertNil(UsageClient.planLabel(subscriptionType: nil, rateLimitTier: nil))
     }
 
+}
+
+/// design-review FINDING-001: a week that just renewed has no pace yet.
+final class EarlyWeekPaceTests: XCTestCase {
+    func testFewHoursIntoTheWeekIsNeverClose() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let started = now.addingTimeInterval(-4 * 3600)
+        let u = ProviderUsage(provider: .grok, source: "Grok Bot", plan: nil,
+                              weekly: UsageWindow(utilization: 5, resetsAt: started.addingTimeInterval(7 * 86_400)),
+                              readAt: now)
+        let a = BurnForecast.assess(usage: u, samples: [], now: now)
+        let status = PaceStatus.of(u, a, now: now)
+        XCTAssertLessThan(UsageSummary.urgency(status), 2, "\(status)")
+    }
 }

@@ -34,6 +34,11 @@ enum PaceStatus: Equatable {
         if a.isBurningHot { return .burningHot }
         if let runOut = a.runsOutAt { return .runsOut(runOut) }
         guard let even = a.evenPacePercent else { return .unknown }
+        // A few hours into a week, "ahead of pace" is noise: 5% against a
+        // nearly empty clock. Judge pace only once there's half a day of it.
+        if let start = usage.windowStart, now.timeIntervalSince(start) < BurnForecast.minElapsedForProjection {
+            return .onPace
+        }
         let used = usage.weekly.utilization
         if used > even + aheadMargin { return .ahead }
         return used > even ? .close : .onPace

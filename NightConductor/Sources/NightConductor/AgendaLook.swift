@@ -115,6 +115,8 @@ struct AgendaLook: View {
         guard e.kind == .redeemBy || e.kind == .runsOut,
               let row = rows.first(where: { $0.usage.provider == e.provider }) else { return nil }
         switch row.advice {
+        case .spendThenRedeem where e.kind == .redeemBy && row.likelyUnused:
+            return "likely goes unused at your pace"
         case .spendThenRedeem(_, _, let room) where e.kind == .redeemBy:
             return "spend the \(Int(room.rounded()))% left first"
         case .redeemWhenOut(_, let out, _) where e.kind == .redeemBy:
@@ -136,7 +138,10 @@ struct AgendaLook: View {
         switch e.kind {
         case .weekResets: return Self.paper
         case .runsOut: return Self.amber
-        case .redeemBy: return Self.lime
+        case .redeemBy:
+            // Calm when the reset will most likely lapse at your pace.
+            let unused = state.plannerRows.first { $0.usage.provider == e.provider }?.likelyUnused ?? false
+            return unused ? Self.paper.opacity(0.8) : Self.lime
         case .resetExpires: return Self.paper.opacity(0.8)
         }
     }

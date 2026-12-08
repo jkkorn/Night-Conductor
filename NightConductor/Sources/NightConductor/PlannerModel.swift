@@ -34,6 +34,12 @@ struct PlannerRow: Identifiable {
     var id: ProviderID { usage.provider }
     var runsOutAt: Date? { assessment.runsOutAt }
     var status: PaceStatus { .of(usage, assessment) }
+    /// The free reset will most likely lapse at your pace: say so, calmly.
+    var likelyUnused: Bool { ResetPlanner.likelyUnused(advice, usage: usage, now: Date()) }
+    /// Worth acting on now (not a tip you can't follow).
+    var wantsAction: Bool { advice.isActionable && !likelyUnused }
+    /// Act within two days.
+    var urgent: Bool { wantsAction && ResetPlanner.needsAttentionSoon(advice, now: Date()) }
 }
 
 @MainActor
@@ -53,7 +59,7 @@ extension AppState {
 
     /// The single most useful thing to do right now, if anything.
     var bestMove: PlannerRow? {
-        plannerRows.filter(\.advice.isActionable).max { Self.rank($0.advice) < Self.rank($1.advice) }
+        plannerRows.filter(\.wantsAction).max { Self.rank($0.advice) < Self.rank($1.advice) }
     }
 
     /// The expired sign-in only matters while Claude's numbers really come

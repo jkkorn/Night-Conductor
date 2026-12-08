@@ -150,14 +150,21 @@ enum ResetPlanner {
         return usage.weekly.utilization / days
     }
 
+    /// Spending the room left before the deadline would take well above
+    /// your real pace: the reset will most likely lapse. Not a call to act.
+    static func likelyUnused(_ advice: ResetAdvice, usage: ProviderUsage, now: Date) -> Bool {
+        guard case .spendThenRedeem(_, let deadline, let room) = advice,
+              let pace = dailyPace(usage, now: now) else { return false }
+        let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
+        return room / days > max(2 * pace, pace + 10)
+    }
+
     /// The same sentence, checked against your real pace: spending advice
     /// you'd need to triple your pace to follow is said as what it is.
     static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date, usage: ProviderUsage?) -> String {
         if case .spendThenRedeem(let r, let deadline, let room) = advice, let usage,
            let pace = dailyPace(usage, now: now) {
-            let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
-            let needed = room / days
-            if needed > max(2 * pace, pace + 10) {
+            if likelyUnused(advice, usage: usage, now: now) {
                 func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
                 return "Free reset \(expiryFact(r, deadline: deadline, when: when)). At your pace (about "
                     + "\(SafeNumber.int(pace))% a day) you won't use the \(SafeNumber.int(room))% left before "

@@ -26,9 +26,9 @@ struct WeekTimeline: View {
                 // Same moment as this account's renewal: one icon, badged,
                 // not the same app twice at the same time.
                 if let i = out.firstIndex(where: { $0.provider == r.usage.provider && abs($0.date.timeIntervalSince(d)) < 120 }) {
-                    out[i].isDeadline = true
+                    out[i].isDeadline = !r.likelyUnused
                 } else {
-                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
+                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, !r.likelyUnused))
                 }
             }
         }
@@ -100,7 +100,7 @@ struct FreeResetsCard: View {
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(shown) { row in FreeResetRow(row: row, now: now) }
             }
-            .glassCard(tint: shown.contains { $0.advice.isActionable } ? .orange : nil)
+            .glassCard(tint: shown.contains(where: \.urgent) ? .orange : nil)
         }
     }
 }
@@ -123,8 +123,7 @@ struct FreeResetRow: View {
             Text(FreeResetLine.text(row, now: now))
                 .font(.caption)
                 // A tip reads as a tip; only "act within two days" is warm.
-                .foregroundStyle(ResetPlanner.needsAttentionSoon(row.advice, now: now) ? Color.orange
-                                 : row.advice.isActionable ? Color.primary : .secondary)
+                .foregroundStyle(row.urgent ? Color.orange : row.wantsAction ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
                 Link(destination: UsageSummary.claudeUsagePage) {

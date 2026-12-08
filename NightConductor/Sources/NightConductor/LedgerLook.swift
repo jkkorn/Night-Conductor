@@ -99,8 +99,7 @@ struct LedgerLook: View {
                             .font(.callout)
                         Text(FreeResetLine.text(row))
                             .font(.caption)
-                            .foregroundStyle(ResetPlanner.needsAttentionSoon(row.advice, now: Date()) ? Self.amberText
-                                             : row.advice.isActionable ? Color.primary : .secondary)
+                            .foregroundStyle(row.urgent ? Self.amberText : row.wantsAction ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
                             Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)

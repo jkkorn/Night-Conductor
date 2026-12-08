@@ -112,27 +112,65 @@ struct MenuBarLabel: View {
             let urgent = UsageSummary.mostUrgent(rows)
             let shown = urgent ?? claude
             let reading = MenuBarReading.of(shown, signInExpired: state.claudeReadingIsStale)
-            let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
-            // A free reset that will go unused unless you act soon.
-            let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }
-            HStack(spacing: 3) {
-                if let lapsing {
-                    Image(systemName: "gift.fill")
-                        .accessibilityLabel("\(lapsing.usage.provider.displayName) has a free reset to use soon")
+            let warning = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint != nil } ?? false
+            HStack(spacing: 4) {
+                // The menu bar ignores frames, so the icon is resized as an image.
+                if let urgent, let icon = MenuBarRing.icon(urgent.provider) {
+                    Image(nsImage: icon)
                 }
-                if let urgent {
-                    ProviderIcon(provider: urgent.provider, size: 14)
-                }
-                UsageRing(value: reading.percent ?? 0, tint: tint)
-                    .opacity(reading.isDimmed ? 0.45 : 1)
+                // A menu bar label only draws images and text, so the ring is
+                // drawn into an image (a SwiftUI shape here is silently dropped).
+                Image(nsImage: MenuBarRing.image(percent: reading.percent, warning: warning, dimmed: reading.isDimmed))
                 Text(reading.text)
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(reading.isDimmed ? .secondary : .primary)
+                    .monospacedDigit()
             }
-            .help(reading.help + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
+            .help(reading.help)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(reading.help)
         } else {
             Image(systemName: "moon.stars.fill")
         }
+    }
+}
+
+@MainActor
+extension MenuBarRing {
+    /// An account's app icon at menu bar size (16pt), or nil.
+    static func icon(_ provider: ProviderID) -> NSImage? {
+        guard let source = ProviderBrand.icon(provider), let copy = source.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
+    }
+}
+
+/// The menu bar ring as an image. Template (follows the menu bar's light or
+/// dark look) unless it carries a warning, which is drawn in orange.
+enum MenuBarRing {
+    static func image(percent: Double?, warning: Bool, dimmed: Bool) -> NSImage {
+        let size = NSSize(width: 14, height: 14)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let lineWidth: CGFloat = 2.2
+            let inset = rect.insetBy(dx: lineWidth / 2 + 0.5, dy: lineWidth / 2 + 0.5)
+            let alpha: CGFloat = dimmed ? 0.45 : 1
+            let track = NSBezierPath(ovalIn: inset)
+            track.lineWidth = lineWidth
+            NSColor.black.withAlphaComponent(0.3 * alpha).setStroke()
+            if percent == nil { track.setLineDash([2, 2], count: 2, phase: 0) }
+            track.stroke()
+            guard let percent, percent > 0 else { return true }
+            let fraction = min(percent, 100) / 100
+            let arc = NSBezierPath()
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            arc.appendArc(withCenter: center, radius: inset.width / 2,
+                          startAngle: 90, endAngle: 90 - 360 * fraction, clockwise: true)
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            (warning ? NSColor.systemOrange : NSColor.black).withAlphaComponent(alpha).setStroke()
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = !warning
+        image.accessibilityDescription = percent.map { "\(Int($0.rounded()))% used" } ?? "No reading yet"
+        return image
     }
 }

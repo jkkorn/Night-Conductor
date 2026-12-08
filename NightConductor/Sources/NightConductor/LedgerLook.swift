@@ -54,8 +54,11 @@ struct LedgerLook: View {
             Divider()
 
             if rows.isEmpty {
-                Text("Reading your usage…").font(.callout).foregroundStyle(.secondary)
-                    .padding(.vertical, Design.m)
+                Group {
+                    if state.nothingToRead { NothingToReadView() }
+                    else { Text("Reading your usage…").font(.callout).foregroundStyle(.secondary) }
+                }
+                .padding(.vertical, Design.m)
             }
             ForEach(rows) { row in
                 ledgerRow(row)
@@ -79,7 +82,7 @@ struct LedgerLook: View {
             .padding(Design.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Self.amberText.opacity(0.4)))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Self.amberText.opacity(0.4)) }
             .accessibilityElement(children: .combine)
     }
 
@@ -94,7 +97,8 @@ struct LedgerLook: View {
                             .font(.callout)
                         Text(FreeResetLine.text(row))
                             .font(.caption)
-                            .foregroundStyle(row.advice.isActionable ? Self.amberText : .secondary)
+                            .foregroundStyle(ResetPlanner.needsAttentionSoon(row.advice, now: Date()) ? Self.amberText
+                                             : row.advice.isActionable ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
                             Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)
@@ -105,7 +109,7 @@ struct LedgerLook: View {
             .padding(Design.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)) }
     }
 
     @ViewBuilder
@@ -125,10 +129,10 @@ struct LedgerLook: View {
                     .frame(width: usedWidth, alignment: .leading)
                 Group {
                     if let r = row.usage.weekly.resetsAt {
-                        Text("\(r.formatted(.dateTime.weekday(.abbreviated).hour().minute())) ")
-                            + Text(ResetWatch.short(to: r)).foregroundColor(.secondary)
+                        let rel = Text("· " + ResetWatch.short(to: r)).foregroundStyle(.secondary)
+                        Text("\(r.formatted(.dateTime.weekday(.abbreviated).hour().minute())) \(rel)")
                     } else {
-                        Text("Not reported").foregroundColor(.secondary)
+                        Text("Not reported").foregroundStyle(.secondary)
                     }
                 }
                 .font(.caption.monospacedDigit())

@@ -304,6 +304,7 @@ struct ProviderBudgetRow: View {
         .glassCard(tint: status.warningTint)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary)
+        .accessibilityAction(named: "Hide details") { onCollapse?() }
     }
 
     /// Where the number came from, for readings taken from another app's cache.

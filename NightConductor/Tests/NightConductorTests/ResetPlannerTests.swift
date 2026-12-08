@@ -158,7 +158,7 @@ final class PlannerReviewFixTests: XCTestCase {
         let s = ResetPlanner.sentence(a, provider: .chatgpt, now: now)
         let expiryText = expires.formatted(.dateTime.weekday(.abbreviated).hour().minute())
         XCTAssertTrue(s.contains("expires \(expiryText)"), s)
-        XCTAssertTrue(s.contains("soon after your week renews"), s)
+        XCTAssertTrue(s.contains("just after your week renews"), s)
     }
 
     // #3: no known renewal (old cached reading): a far-off reset isn't urgent.

@@ -73,6 +73,7 @@ extension AppState {
         })
         raiseAlerts(settings: settings, now: now)
         if settings.resetLapse { remindBeforeLapse(now: now) }
+        hasReadOnce = true
     }
 
     /// The day before a free reset would be wasted, say so once.

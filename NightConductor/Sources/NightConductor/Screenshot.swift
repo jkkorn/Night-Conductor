@@ -170,6 +170,11 @@ enum Screenshotter {
         ]
         // Edge states, so every look can be checked where real users land.
         switch name {
+        case "nothing":    // read everything, found nothing installed
+            state.usage = nil
+            state.providers = []
+            state.assessments = [:]
+            state.hasReadOnce = true
         case "none":       // first launch: nothing read yet
             state.usage = nil
             state.providers = []

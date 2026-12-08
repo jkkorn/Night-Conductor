@@ -81,9 +81,13 @@ struct MenuView: View {
         return VStack(alignment: .leading, spacing: Design.l) {
             header
             if state.claudeReadingIsStale { signInNotice }
-            WeekTimeline(rows: rows).revealOnAppear(index: 1)
-            usageSection
-            FreeResetsCard(rows: rows).revealOnAppear(index: 4)
+            if state.nothingToRead {
+                NothingToReadView().glassCard()
+            } else {
+                WeekTimeline(rows: rows).revealOnAppear(index: 1)
+                usageSection
+                FreeResetsCard(rows: rows).revealOnAppear(index: 4)
+            }
             Divider()
             PopoverFooter(showSettings: $showSettings).revealOnAppear(index: 6)
         }
@@ -117,8 +121,12 @@ struct MenuView: View {
                         .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
+                        .foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        // Readable on the bright daytime sky too, not just at night.
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.3), in: .capsule)
+                        .padding(.leading, -6)
                         .contentTransition(.opacity)
                 }
                 Spacer()
@@ -150,10 +158,9 @@ struct MenuView: View {
             .filter { $0.1 > Date() }
             .min { $0.1 < $1.1 }
         guard let (provider, date) = next else {
-            return "Reading your usage…"
+            return state.nothingToRead ? "Nothing to read yet" : "Reading your usage…"
         }
-        let move = state.bestMove.map { " · \($0.usage.provider.displayName) needs a plan" } ?? ""
-        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))\(move)"
+        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))"
     }
 
     /// Every AI subscription we can read, one card each (BudgetViews.swift).
@@ -164,8 +171,34 @@ struct MenuView: View {
 /// wording, shown by every look in its own style.
 enum SignInNotice {
     static let symbol = "person.crop.circle.badge.exclamationmark"
-    static let advice = "Open Claude Code to refresh it. Until then Claude's numbers are from the last reading."
+    static let advice = "Claude's numbers are from the last reading. To refresh them, open Claude Code once, "
+        + "or turn on \u{201C}Read from the Claude app\u{201D} in Settings."
     static let sentence = "Claude sign-in expired. " + advice
+}
+
+/// First launch with nothing readable: say what the app reads and how to
+/// make each one show up, instead of "Reading…" forever.
+enum NothingToRead {
+    static let title = "Nothing to show yet"
+    static let lines = [
+        "Claude: sign in to Claude Code, or turn on \u{201C}Read from the Claude app\u{201D} in Settings.",
+        "ChatGPT: sign in to the ChatGPT or Codex app.",
+        "Grok: open Grok Bot once.",
+    ]
+}
+
+struct NothingToReadView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.s) {
+            Text(NothingToRead.title).font(.headline)
+            ForEach(NothingToRead.lines, id: \.self) { line in
+                Label(line, systemImage: "arrow.right.circle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct ToolbarTextButton: View {
@@ -348,11 +381,10 @@ struct ClaudePageSetting: View {
         return "Read from Claude's Usage page at \(page.readAt.formatted(date: .abbreviated, time: .shortened)): "
             + "\(page.resets.count) free reset\(page.resets.count == 1 ? "" : "s")."
     }
-    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Design.s) {
-            Toggle("Read Claude's free resets from its Usage page", isOn: $enabled)
+            Toggle("Read from the Claude app", isOn: $enabled)
                 .font(.caption).toggleStyle(.checkbox)
                 .onChange(of: enabled) { _, on in
                     if on && !ClaudeUsagePage.isTrusted { ClaudeUsagePage.requestAccess() }
@@ -372,9 +404,16 @@ struct ClaudePageSetting: View {
                     .controlSize(.small)
             }
         }
-        .onReceive(timer) { _ in
-            trusted = ClaudeUsagePage.isTrusted
-            status = trusted ? ClaudeUsagePage.lastStatus : .notAllowed
+        .onAppear(perform: refreshStatus)
+        // macOS announces Accessibility trust changes; no polling needed.
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))) { _ in
+            // The trust flag updates a moment after the notification.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: refreshStatus)
         }
+    }
+
+    private func refreshStatus() {
+        trusted = ClaudeUsagePage.isTrusted
+        status = trusted ? ClaudeUsagePage.lastStatus : .notAllowed
     }
 }

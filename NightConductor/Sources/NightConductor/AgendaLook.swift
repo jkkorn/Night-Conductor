@@ -22,15 +22,22 @@ struct AgendaLook: View {
             HStack(spacing: Design.m) {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(row.usage.provider.displayName.lowercased()) \(Int(row.usage.weekly.utilization.rounded()))%")
+                        Text((row.status.warningTint != nil ? "! " : "")
+                             + "\(row.usage.provider.displayName.lowercased()) "
+                             + (row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%"))
                             .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(Self.paper.opacity(0.8))
+                            .foregroundStyle(row.status.warningTint != nil ? Self.amber : Self.paper.opacity(0.8))
                         Capsule().fill(Self.paper.opacity(0.15)).frame(width: 44, height: 3)
                             .overlay(alignment: .leading) {
                                 Capsule().fill(row.status.warningTint != nil ? Self.amber : Self.paper)
-                                    .frame(width: 44 * min(row.usage.weekly.utilization, 100) / 100, height: 3)
+                                    .frame(width: row.usage.isResetSinceReading ? 0 : 44 * min(row.usage.weekly.utilization, 100) / 100, height: 3)
                             }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.usage.isResetSinceReading
+                        ? "\(row.usage.provider.displayName): no reading yet"
+                        : "\(row.usage.provider.displayName): \(UsageWording.used(row.usage.weekly.utilization))"
+                          + (row.status.shortNote.map { ". \($0)" } ?? ""))
                 }
             }
             if state.claudeReadingIsStale {
@@ -43,8 +50,10 @@ struct AgendaLook: View {
                 .accessibilityLabel(SignInNotice.sentence)
             }
             nowLine
-            if events.isEmpty {
-                Text("nothing scheduled yet. reading your usage…").font(mono).foregroundStyle(Self.dim)
+            if state.nothingToRead {
+                NothingToReadView().foregroundStyle(Self.paper)
+            } else if events.isEmpty {
+                Text("reading your usage…").font(mono).foregroundStyle(Self.dim)
             }
             ForEach(Array(events)) { event in
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
@@ -96,7 +105,7 @@ struct AgendaLook: View {
         switch e.kind {
         case .weekResets: return "\(name) week resets (\(ResetWatch.short(to: e.date)))"
         case .runsOut: return "\(name) runs out"
-        case .redeemBy: return "use \(name)'s free reset before this"
+        case .redeemBy: return "last moment to use \(name)'s free reset"
         case .resetExpires: return "\(name) free reset expires"
         }
     }

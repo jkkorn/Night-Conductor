@@ -18,6 +18,9 @@ final class AppState: ObservableObject {
     @Published var providers: [ProviderUsage] = []
     @Published var assessments: [ProviderID: BurnAssessment] = [:]
     @Published var otherAITools: [String] = []
+    /// Set after the first full read, so "nothing found" can be told apart
+    /// from "still reading".
+    @Published var hasReadOnce = false
     var lastLocalProviderRead: Date?
     var cachedLocalProviders: [ProviderUsage] = []
     lazy var sampleLog: UsageSampleLog = isScreenshot ? UsageSampleLog() : UsageSampleLog.load()

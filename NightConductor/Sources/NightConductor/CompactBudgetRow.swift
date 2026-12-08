@@ -52,7 +52,8 @@ struct CompactBudgetRow: View {
         .onHover(perform: setHover)
         .accessibilityLabel(usage.isResetSinceReading
             ? "\(usage.provider.displayName): week reset, no reading yet"
-            : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week, on track")
+            : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week"
+                + (Date().timeIntervalSince(usage.readAt) > UsageSummary.staleAfter ? ", old reading" : ""))
         .accessibilityHint("Shows details")
     }
 

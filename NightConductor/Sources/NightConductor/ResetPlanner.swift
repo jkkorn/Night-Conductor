@@ -123,8 +123,8 @@ enum ResetPlanner {
         return sent.contains(key) ? nil : key
     }
 
-    /// Worth a mark in the menu bar: a free reset that will go unused unless
-    /// you act within two days.
+    /// A free reset that will go unused unless you act within two days:
+    /// worth a warm color, not just a tip.
     static func needsAttentionSoon(_ advice: ResetAdvice, now: Date) -> Bool {
         switch advice {
         case .spendThenRedeem(_, let d, _), .redeemNow(_, let d), .redeemWhenOut(_, _, let d):
@@ -146,12 +146,14 @@ enum ResetPlanner {
         case .spendThenRedeem(let r, let deadline, let room):
             let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
             let perDay = Int((room / days).rounded())
-            return "A free reset \(expiryFact(r, deadline: deadline, when: when)). Spend the \(Int(room.rounded()))% "
-                + "you have left (about \(perDay)% a day), then use it before \(when(deadline))."
+            let last = r.expiresAt.map { $0 > deadline.addingTimeInterval(60) } ?? false
+                ? " before your week renews \(when(deadline))" : ""
+            return "Free reset \(expiryFact(r, deadline: deadline, when: when)). Use the \(Int(room.rounded()))% "
+                + "you have left first (about \(perDay)% a day), then use the reset\(last)."
         case .redeemWhenOut(let r, let out, let deadline):
-            return "You'll run out \(when(out)). Use a free reset then: one \(expiryFact(r, deadline: deadline, when: when))."
+            return "You'll run out \(when(out)). Use your free reset then. It \(expiryFact(r, deadline: deadline, when: when))."
         case .redeemNow(let r, let deadline):
-            return "You're near the limit and a free reset \(expiryFact(r, deadline: deadline, when: when)). Use it now."
+            return "You're nearly out, and a free reset \(expiryFact(r, deadline: deadline, when: when)). Use it now."
         case .coverShortfall(let out, let count):
             return count == 1
                 ? "You'll run out \(when(out)). Use your free reset then instead of waiting."
@@ -170,7 +172,7 @@ enum ResetPlanner {
     private static func expiryFact(_ r: FreeReset, deadline: Date, when: (Date) -> String) -> String {
         guard let expires = r.expiresAt else { return "is about to go unused" }
         if expires > deadline.addingTimeInterval(60) {
-            return "expires \(when(expires)), soon after your week renews \(when(deadline))"
+            return "expires \(when(expires)), just after your week renews"
         }
         return "expires \(when(expires))"
     }
@@ -195,7 +197,7 @@ enum ResetPlanner {
              .redeemWhenOut(let r, _, let deadline):
                 deadlineID = r.id
                 events.append(PlannerEvent(date: deadline, provider: p, kind: .redeemBy,
-                                           text: "Use \(name)'s free reset before this", resetID: r.id))
+                                           text: "Last moment to use \(name)'s free reset", resetID: r.id))
             default: break
             }
             for r in usage.freeResets where r.id != deadlineID {

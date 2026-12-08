@@ -1,66 +1,49 @@
 import SwiftUI
 
-/// The next seven days as a strip: a "now" line, and each account's weekly
-/// renewal as a small moon on its day, in that account's color.
+/// The next seven days, one column per day (today first, highlighted).
+/// Each weekly renewal sits in its own day's column as that account's icon
+/// and the time, so there's nothing to interpret: "ChatGPT, Sunday, 11:43".
 struct WeekTimeline: View {
     let rows: [PlannerRow]
     var now = Date()
-    private let span: TimeInterval = 7 * 86_400
+    private var calendar: Calendar { .current }
 
-    private var start: Date { Calendar.current.startOfDay(for: now) }
-
-    private func x(_ date: Date, width: CGFloat) -> CGFloat {
-        CGFloat(min(max(date.timeIntervalSince(start) / span, 0), 1)) * width
+    private var days: [Date] {
+        let start = calendar.startOfDay(for: now)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
     }
 
-    /// Renewals inside the week, left to right. A label that would collide
-    /// with the previous one drops to a second line.
-    private func markers(width: CGFloat) -> [(provider: ProviderID, x: CGFloat, lane: Int)] {
-        let points = rows.compactMap { r -> (ProviderID, CGFloat)? in
-            guard let d = r.usage.weekly.resetsAt, d > now, d.timeIntervalSince(start) < span else { return nil }
-            return (r.usage.provider, x(d, width: width))
+    private func renewals(on day: Date) -> [(ProviderID, Date)] {
+        rows.compactMap { r in
+            guard let d = r.usage.weekly.resetsAt, d > now, calendar.isDate(d, inSameDayAs: day) else { return nil }
+            return (r.usage.provider, d)
         }.sorted { $0.1 < $1.1 }
-        var out: [(ProviderID, CGFloat, Int)] = []
-        for (p, px) in points {
-            let lane = (out.last.map { px - $0.1 < 46 && $0.2 == 0 } ?? false) ? 1 : 0
-            out.append((p, px, lane))
-        }
-        return out.map { (provider: $0.0, x: $0.1, lane: $0.2) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Design.xs) {
-            HStack(spacing: 0) {
-                ForEach(0..<7, id: \.self) { offset in
-                    let day = Calendar.current.date(byAdding: .day, value: offset, to: start) ?? start
-                    Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                        .font(.caption2).bold().tracking(0.5)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .topLeading) {
-                    Capsule().fill(.white.opacity(0.12)).frame(height: 2).offset(y: 9)
-                    Rectangle().fill(.white).frame(width: 2, height: 20)
-                        .shadow(color: .white.opacity(0.7), radius: 3)
-                        .offset(x: x(now, width: w))
-                    ForEach(Array(markers(width: w).enumerated()), id: \.offset) { _, m in
-                        VStack(spacing: 2) {
-                            Image(systemName: "moon.fill").font(.caption)
-                                .foregroundStyle(ProviderBrand.accent(m.provider))
-                            Text(m.provider.displayName).font(.caption2)
-                                .padding(.top, m.lane == 1 ? 12 : 0)
+        HStack(alignment: .top, spacing: 2) {
+            ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                let isToday = index == 0
+                VStack(spacing: 4) {
+                    Text(isToday ? "TODAY" : day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                        .font(.caption2).bold()
+                        .foregroundStyle(isToday ? .primary : .secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    ForEach(renewals(on: day), id: \.0) { provider, date in
+                        VStack(spacing: 1) {
+                            ProviderIcon(provider: provider, size: 16)
+                            Text(date.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2).monospacedDigit()
+                                .lineLimit(1).minimumScaleFactor(0.7)
                         }
-                        .fixedSize()
-                        .offset(x: m.x - 14, y: 2)
                     }
                 }
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .top)
+                .padding(.vertical, 6)
+                .background(isToday ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 6))
             }
-            .frame(height: 48)
         }
-        .padding(.horizontal, Design.m).padding(.vertical, Design.s)
+        .padding(4)
         .background(.white.opacity(0.04), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(rows.compactMap { r in
@@ -112,7 +95,9 @@ struct FreeResetRow: View {
             }
             Text(FreeResetLine.text(row, now: now))
                 .font(.caption)
-                .foregroundStyle(row.advice.isActionable ? Color.orange : .secondary)
+                // A tip reads as a tip; only "act within two days" is warm.
+                .foregroundStyle(ResetPlanner.needsAttentionSoon(row.advice, now: now) ? Color.orange
+                                 : row.advice.isActionable ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
                 Link(destination: UsageSummary.claudeUsagePage) {
@@ -122,6 +107,9 @@ struct FreeResetRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Check in Claude") {
+            if row.usage.provider == .claude { NSWorkspace.shared.open(UsageSummary.claudeUsagePage) }
+        }
     }
 }
 

@@ -62,4 +62,16 @@ final class LookCopyTests: XCTestCase {
         XCTAssertEqual(AgendaLook.shortfallLine(available: 1), "use your free reset then")
         XCTAssertEqual(AgendaLook.shortfallLine(available: 3), "use 1 of 3 free resets then")
     }
+
+    // QA: "all good" must not hide an old or missing reading.
+    func testDialsNeverSaysAllGoodOverAnOldReading() {
+        let now = Date()
+        let old = ProviderUsage(provider: .grok, source: "Grok Bot", plan: nil,
+                                weekly: UsageWindow(utilization: 40, resetsAt: now.addingTimeInterval(3 * 86_400)),
+                                readAt: now.addingTimeInterval(-3 * 86_400))
+        let row = PlannerRow(usage: old, assessment: .unknown, advice: .none)
+        let card = DialsCard.of(rows: [row], bestMove: nil, now: now)
+        XCTAssertNotEqual(card.title, "ALL GOOD")
+        XCTAssertTrue(card.sentence.contains("out of date"), card.sentence)
+    }
 }

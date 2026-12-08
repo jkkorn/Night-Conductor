@@ -63,6 +63,9 @@ extension AppState {
         signInExpired && providers.first { $0.provider == .claude }?.source != "Claude app"
     }
 
+    /// Read everything once and found nothing to show.
+    var nothingToRead: Bool { hasReadOnce && providers.isEmpty }
+
     /// The soonest weekly renewal, for headers.
     var nextRenewal: (provider: ProviderID, date: Date)? {
         providers.compactMap { p in p.weekly.resetsAt.map { (p.provider, $0) } }
@@ -144,8 +147,8 @@ struct LookPicker: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
                     .background(on ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.06),
                                 in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(look.label) look")
@@ -181,45 +184,113 @@ struct SettingsPage: View {
 
 /// Keeps the popover on screen: it sizes to its content, up to the screen's
 /// usable height, and scrolls beyond that. The height is settled in the
-/// first layout pass (`CappedHeight`), never measured afterwards: a later
+/// first layout pass (`ViewThatFits`), never measured afterwards: a later
 /// resize makes macOS move the menu bar window off its anchor.
 struct FitToScreen: ViewModifier {
     var enabled = true
+    @State private var height: CGFloat = 0
 
     static var limit: CGFloat {
         // Test hook for offscreen renders: pretend the screen is this tall.
         if let forced = ProcessInfo.processInfo.environment["NC_FIT_LIMIT"].flatMap(Double.init) {
             return CGFloat(forced)
         }
-        let visible = NSScreen.main?.visibleFrame.height ?? 800
+        // The screen the popover opens on: the one under the pointer (you
+        // just clicked the menu bar there), not the one with the key window.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let visible = screen?.visibleFrame.height ?? 800
         return max(360, visible - 24)
     }
 
     func body(content: Content) -> some View {
         if enabled {
-            CappedHeight(limit: Self.limit) {
-                ScrollView(.vertical) { content }
-                    .scrollIndicators(.automatic)
-                    .scrollBounceBehavior(.basedOnSize)
+            // Plain content when it fits (so the window keeps resizing to it
+            // as the look or the data changes), a scroll area only when it's
+            // taller than the screen. Decided in one layout pass.
+            ExactHeight(limit: Self.limit) {
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView(.vertical) { content }
+                        .scrollIndicators(.automatic)
+                        .frame(height: Self.limit)
+                }
             }
+            // The menu bar window doesn't follow its content on its own (it
+            // kept an old look's height, with the new look floating in the
+            // middle), so set its height whenever the content's changes.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .background(WindowHeight(height: height))
         } else {
             content
         }
     }
 }
 
-/// Reports its child's natural height, capped at `limit`, in the same pass
-/// that lays it out.
-struct CappedHeight: Layout {
+/// Proposes at most `limit` of height to its child and reports exactly the
+/// size the child takes, never more: the menu bar window sizes to this, so
+/// it can't stretch it or keep an old size.
+struct ExactHeight: Layout {
     let limit: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
-        let natural = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: natural.width, height: min(natural.height, limit))
+        let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: limit))
+        return CGSize(width: size.width, height: min(size.height, limit))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// Sizes the hosting window to `height`, keeping its top edge where it is
+/// (right under the menu bar). macOS keeps the bottom edge when a window
+/// is resized, which is what once made the popover drift down the screen.
+/// Applied when the height changes and again every time the window is
+/// shown, since a change made while it was hidden would otherwise be lost.
+struct WindowHeight: NSViewRepresentable {
+    let height: CGFloat
+
+    func makeNSView(context: Context) -> SizingView { SizingView() }
+
+    func updateNSView(_ view: SizingView, context: Context) {
+        view.target = height
+        view.apply()
+    }
+
+    final class SizingView: NSView {
+        var target: CGFloat = 0
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                         NSWindow.didResizeNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+                    [weak self] _ in self?.apply()
+                })
+            }
+            apply()
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.target > 0, let window = self.window else { return }
+                let current = window.contentLayoutRect.height
+                guard abs(current - self.target) > 0.5 else { return }
+                var frame = window.frame
+                let top = frame.maxY
+                frame.size.height = self.target + (frame.height - current)
+                frame.origin.y = top - frame.size.height
+                window.setFrame(frame, display: true, animate: false)
+            }
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }

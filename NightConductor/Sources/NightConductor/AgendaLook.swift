@@ -98,7 +98,7 @@ struct AgendaLook: View {
         if date.timeIntervalSinceNow < 6.5 * 86_400 {
             return date.formatted(.dateTime.weekday(.abbreviated).hour().minute()).uppercased()
         }
-        return date.formatted(.dateTime.month(.abbreviated).day()).uppercased()
+        return date.formatted(.dateTime.day().month(.abbreviated).hour().minute()).uppercased()
     }
 
     private func line(_ e: PlannerEvent) -> String {

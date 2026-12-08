@@ -90,9 +90,12 @@ extension AppState {
 enum FreeResetLine {
     static func text(_ row: PlannerRow, now: Date = Date()) -> String {
         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
-            return ClaudeUsagePage.isEnabled
-                ? "Open Claude's Settings, then Usage, once. Night Conductor reads your free resets from that page."
-                : ResetWatch.freeResetNote(provider: .claude, available: 0)
+            guard ClaudeUsagePage.isEnabled else { return ResetWatch.freeResetNote(provider: .claude, available: 0) }
+            // Say the one thing that's actually missing.
+            if !ClaudeUsagePage.isTrusted {
+                return "One step left: in Night Conductor's Settings, click \u{201C}Allow Accessibility\u{201D}."
+            }
+            return "Open Claude's Settings, then Usage, once. Night Conductor reads your free resets from that page."
         }
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)

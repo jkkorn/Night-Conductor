@@ -16,7 +16,7 @@
     {
       "name": "menubar",
       "title": "Claude Usage",
-      "description": "Menu bar: live 5-hour and weekly Claude usage.",
+      "description": "Weekly Claude usage, plus a short-term window when available.",
       "mode": "menu-bar",
       "interval": "10m"
     }

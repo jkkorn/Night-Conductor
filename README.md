@@ -32,7 +32,7 @@ For each subscription it shows how much of the week you've used, when the week
 comes back, and whether you'll run out first. If you have free resets, it tells
 you what to do with them.
 
-It only reads. It never starts or resumes a session, clicks in another app,
+It reads usage. It never starts or resumes a session, clicks in another app,
 or redeems a reset for you. That part is always your call.
 
 It started as a tool that resumed my Conductor sessions at night. The limits
@@ -126,7 +126,7 @@ xattr -dr com.apple.quarantine "/Applications/Night Conductor.app"
 
 Or open System Settings, go to Privacy & Security, and click Open Anyway.
 
-**Or build from source** (no warning at all):
+**Or build from source:**
 
 ```bash
 git clone https://github.com/jkkorn/Night-Conductor.git
@@ -202,8 +202,7 @@ There's also a small [Raycast](https://raycast.com) extension in
 
 ## Good to know
 
-- It only reads. No admin password or keeping your Mac awake. It never
-  starts, resumes or changes anything in another app.
+- No admin password or keeping your Mac awake.
 - The optional Accessibility reader examines only the focused, visible Claude
   window while Claude is in front. It retains only usage-shaped lines long
   enough to parse percentages, renewal/reset dates and reset names. Those
@@ -219,8 +218,8 @@ There's also a small [Raycast](https://raycast.com) extension in
   stored or logged.
 - ChatGPT is read by asking the official Codex program, which uses its own
   sign-in. Night Conductor never touches your ChatGPT login.
-- Its usage checks are cached, jittered and rate-floored, so the app stays well
-  clear of triggering a rate limit itself.
+- Usage checks use caching, minimum polling intervals and backoff. Provider
+  rate limits can still occur; the app waits before retrying.
 - It checks GitHub for a newer release on launch and shows an update link in
   Settings. That check is unauthenticated and throttled.
 - Not affiliated with [Conductor](https://conductor.build) or Anthropic, or

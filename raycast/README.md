@@ -5,7 +5,8 @@ menu bar app: glance at your Claude usage without leaving Raycast.
 
 ## Commands
 
-- **Claude Usage** (menu bar): live 5-hour and weekly Claude usage.
+- **Claude Usage** (menu bar): weekly usage, plus a short-term window when the
+  account reports one.
 
 It reads the same source as the app: the official usage endpoint, using the
 OAuth token Claude Code keeps in your Keychain.

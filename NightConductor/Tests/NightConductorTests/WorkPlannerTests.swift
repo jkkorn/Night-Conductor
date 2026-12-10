@@ -319,6 +319,28 @@ final class WorkPlannerTests: XCTestCase {
         }
     }
 
+    func testForecastDoesNotBypassMinimumRecoverableAllowanceForResetAdvice() throws {
+        let local = calendar()
+        let now = date(10, 10, calendar: local)
+        let runOut = date(10, 11, calendar: local)
+        let expiry = date(10, 17, calendar: local)
+        let assessment = BurnAssessment(evenPacePercent: nil, runsOutAt: runOut, recentRate: nil,
+                                        usualRate: nil, isBurningHot: false)
+        for used in [30.0, 84.99, 85.0] {
+            var claude = usage(.claude, used, readAt: now, renewal: date(15, 2, calendar: local))
+            claude.freeResets = [FreeReset(id: "reported", title: "Weekly reset", expiresAt: expiry)]
+            let result = WorkPlanner.recommendation(usages: [claude], assessments: [.claude: assessment],
+                                                    schedule: workweek, now: now, calendar: local)
+            if used < 85 {
+                XCTAssertNil(result, "A forecast must not waive the existing reset-value threshold")
+            } else {
+                let advice = try XCTUnwrap(result)
+                XCTAssertEqual(advice.kind, .planReset)
+                XCTAssertEqual(advice.exactDeadline, expiry)
+            }
+        }
+    }
+
     func testPlanResetOnlyWhenForecastCanReachTheLimitBeforeWorkEnds() throws {
         let local = calendar()
         let now = date(10, 10, calendar: local)

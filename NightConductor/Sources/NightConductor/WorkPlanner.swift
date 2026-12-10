@@ -99,6 +99,9 @@ enum WorkPlanner {
     private static let nearResetLimit = 85.0
     /// Without working hours, only an imminent known renewal can justify a shift.
     private static let unscheduledHorizon: TimeInterval = 24 * 3600
+    /// The visible planner still helps someone working late. This does not
+    /// change their schedule or the separate notification policy.
+    private static let afterHoursHorizon: TimeInterval = 2 * 3600
 
     static func recommendation(usages: [ProviderUsage], assessments: [ProviderID: BurnAssessment],
                                schedule: WorkSchedule?, now: Date, calendar: Calendar) -> WorkRecommendation? {
@@ -233,6 +236,9 @@ enum WorkPlanner {
             guard exact > now, SafeFile.plausibleReset(exact, now: now) != nil else { return nil }
             let practical = schedule?.practicalDeadline(before: exact, calendar: calendar)
             if schedule != nil && practical == nil { return nil }
+            if let practical, practical <= now, exact.timeIntervalSince(now) <= afterHoursHorizon {
+                return Deadline(exact: exact, practical: nil)
+            }
             let deadline = Deadline(exact: exact, practical: practical)
             return deadline.effective > now && deadline.effective <= horizon ? deadline : nil
         }

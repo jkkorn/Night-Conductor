@@ -17,6 +17,9 @@ All notable changes to Night Conductor. Dates are when the release was cut.
   the recommendation; all four looks show the same advice.
 - Optional working days/hours set practical use-by times and schedule-aware pace
   forecasts. Exact provider renewal and grant-expiry dates remain visible.
+- Keep visible advice useful when working late: within two hours of renewal or
+  a confirmed reset's expiry, use the exact deadline even after scheduled work
+  has ended. This does not add after-hours notifications.
 - Read Claude's visible Usage page only with opt-in Accessibility permission.
   Keep parsed usage/reset values locally, expire reset inventories after a day,
   distinguish unknown from confirmed zero, and discard pending reads on opt-out.

@@ -12,6 +12,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Main {
     static func main() {
         let args = CommandLine.arguments
+        #if DEBUG
+        // Isolated UI QA: no AppState, account readers, defaults or real history.
+        if args.contains("--preview-weekly-recap") {
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.regular)
+                app.finishLaunching()
+                guard WeeklyRecapExporter.preview(recap: WeeklyRecapDemo.make(variant: "comparison"), isDemo: true)
+                else { exit(1) }
+                app.run()
+            }
+            return
+        }
+        #endif
+        if let flagIndex = args.firstIndex(of: "--render-weekly-recap"), args.count > flagIndex + 1 {
+            let variant = args.firstIndex(of: "--state").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil } ?? "comparison"
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.accessory)
+                app.finishLaunching()
+                let success = WeeklyRecapExporter.render(recap: WeeklyRecapDemo.make(variant: variant),
+                                                        to: URL(fileURLWithPath: args[flagIndex + 1]), isDemo: true)
+                if !success {
+                    FileHandle.standardError.write(Data("Couldn't render weekly recap.\n".utf8))
+                    exit(1)
+                }
+                print("Wrote \(args[flagIndex + 1])")
+            }
+            return
+        }
         if let flagIndex = args.firstIndex(of: "--render-screenshot"), args.count > flagIndex + 1 {
             var stateName = "default"
             if let s = args.firstIndex(of: "--state"), args.count > s + 1 { stateName = args[s + 1] }

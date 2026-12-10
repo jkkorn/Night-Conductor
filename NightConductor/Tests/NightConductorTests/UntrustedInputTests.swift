@@ -70,8 +70,8 @@ final class UntrustedInputTests: XCTestCase {
         XCTAssertEqual(UsageWording.used(.infinity), "0% used")
     }
 
-    /// A hand-edited usage-samples.json with huge percents is clamped on load.
-    func testLoadedSamplesAreReclamped() throws {
+    /// Damaged readings cannot become a fabricated increase on load.
+    func testLoadedSamplesKeepInvalidContinuityBarriers() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("samples-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }
         let base = now.timeIntervalSinceReferenceDate
@@ -83,11 +83,13 @@ final class UntrustedInputTests: XCTestCase {
         try Data(json.utf8).write(to: url)
 
         let log = UsageSampleLog.load(from: url, now: now)
-        XCTAssertTrue(log.samples(for: .claude).allSatisfy { (0...100).contains($0.percent) })
+        XCTAssertTrue(log.samples(for: .claude).allSatisfy {
+            (0...100).contains($0.percent) || $0.percent == UsageSampleLog.invalidPercent
+        })
         XCTAssertEqual(log.samples(for: .claude).count, 13)
         XCTAssertNil(log.byProvider["bogus"])
         let rate = try XCTUnwrap(BurnForecast.recentRate(samples: log.samples(for: .claude), now: now))
-        XCTAssertTrue(rate.isFinite)
+        XCTAssertEqual(rate, 0)
         assertRendersWithoutCrashing(usage: sampleUsage(percent: 100), samples: log.samples(for: .claude))
     }
 

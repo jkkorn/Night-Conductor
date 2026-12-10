@@ -235,10 +235,11 @@ struct AboutSection: View {
     var body: some View {
         VStack(spacing: Design.s) {
             HStack {
-                Button("Share my AI week", systemImage: "square.and.arrow.up") {
-                    shareResult = StatCardExporter.share(providers: state.providers.filter { !$0.isResetSinceReading })
+                Button("Preview my AI week", systemImage: "square.and.arrow.up") {
+                    shareResult = WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                        ? nil : "The preview could not be created. Please try again."
                 }
-                .disabled(state.providers.allSatisfy(\.isResetSinceReading))
+                .help("Preview a Story image before choosing whether to copy or save it")
                 // Two steps: the first click asks, the second clears. No alert
                 // (a modal alert closes a menu bar popover on some systems).
                 Button(historyCleared ? "History cleared"

@@ -4,6 +4,14 @@ All notable changes to Night Conductor. Dates are when the release was cut.
 
 ## 1.3.0 (unreleased)
 
+- Preview a private, 1080 × 1920 "My AI week" Story before copying or saving.
+  Show observed allowance changes and earned week-over-week comparisons;
+  missing history stays explicit, and no prompts or account details are shared.
+- Keep up to 21 days of bounded local usage history for comparable calendar
+  weeks. Reject gaps, renewals and invalid observations when counting changes.
+- Verify release bundle metadata, ZIP contents and Homebrew checksums with
+  executable checks. Signed releases must also pass signature, stapled-ticket
+  and Gatekeeper verification before packaging completes.
 - Recommend shifting suitable work to an account whose unused weekly allowance
   renews soon, while preserving a more constrained account. The menu bar follows
   the recommendation; all four looks show the same advice.
@@ -16,8 +24,7 @@ All notable changes to Night Conductor. Dates are when the release was cut.
   readings; avoid false burn spikes after sleep and repeated warning delivery.
 - Bound reader output and child lifetimes, validate JSON numbers and timestamps,
   and recover from clock corrections without stranding account updates.
-- Clear history also clears derived forecasts. Share cards exclude stale readings
-  and explicitly label percentages as used.
+- Clear history also clears derived forecasts and the history used for recaps.
 - Correct unknown-state wording, accessibility labels, update-check failures,
   and reset visibility across looks. Screenshot renders never change preferences.
 

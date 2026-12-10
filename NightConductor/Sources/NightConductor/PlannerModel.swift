@@ -118,6 +118,7 @@ enum FreeResetLine {
 struct PopoverFooter: View {
     @EnvironmentObject var state: AppState
     @Binding var showSettings: Bool
+    @State private var shareFailed = false
 
     var body: some View {
         VStack(spacing: Design.m) {
@@ -128,6 +129,11 @@ struct PopoverFooter: View {
                     showSettings.toggle()
                 }
                 .accessibilityIdentifier("settingsButton")
+                ToolbarTextButton(systemName: "square.and.arrow.up", label: "Share", isOn: false) {
+                    shareFailed = !WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                }
+                .help("Preview your AI week; nothing is shared automatically")
+                .accessibilityIdentifier("weeklyRecapButton")
                 Spacer()
                 if let tick = state.lastTick {
                     Text("\(state.providers.isEmpty ? "Checked" : "Updated") \(tick.formatted(date: .omitted, time: .shortened))")
@@ -137,6 +143,10 @@ struct PopoverFooter: View {
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .controlSize(.small)
+            }
+            if shareFailed {
+                Text("The weekly preview could not be created. Please try again.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }

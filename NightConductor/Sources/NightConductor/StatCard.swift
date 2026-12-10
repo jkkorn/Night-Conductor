@@ -53,9 +53,8 @@ struct StatCard: View {
     }
 }
 
-private struct StatCardRow: View {
-    let usage: ProviderUsage
-
+@MainActor
+enum ShareProviderIcon {
     /// The app icon drawn into a plain bitmap first. Handing ImageRenderer the
     /// system's layered icon washes out the entire card.
     static func flatIcon(_ provider: ProviderID, points: CGFloat) -> CGImage? {
@@ -73,9 +72,14 @@ private struct StatCardRow: View {
         return rep.cgImage
     }
 
+}
+
+private struct StatCardRow: View {
+    let usage: ProviderUsage
+
     var body: some View {
         HStack(spacing: 14) {
-            if let icon = Self.flatIcon(usage.provider, points: 30) {
+            if let icon = ShareProviderIcon.flatIcon(usage.provider, points: 30) {
                 Image(decorative: icon, scale: 2).resizable().frame(width: 30, height: 30)
             } else {
                 ProviderIcon(provider: usage.provider, size: 30)

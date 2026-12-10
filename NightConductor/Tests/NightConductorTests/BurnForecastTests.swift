@@ -155,7 +155,7 @@ final class BurnForecastTests: XCTestCase {
 
     func testSampleLogPrunesOldSamples() {
         var log = UsageSampleLog()
-        let older = sample(24 * 9, 5)
+        let older = sample(24 * 22, 5)
         log = log.appending(older, for: .grok, now: older.at)
         log = log.appending(sample(0, 6), for: .grok, now: now)
         XCTAssertEqual(log.samples(for: .grok).map(\.percent), [6])

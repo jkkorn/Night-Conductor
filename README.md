@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-15%2B-0b0b12?logo=apple&logoColor=white" alt="macOS 15+">
-  <img src="https://img.shields.io/badge/Swift-5.9-f05138?logo=swift&logoColor=white" alt="Swift 5.9">
+  <img src="https://img.shields.io/badge/Swift_tools-6.0-f05138?logo=swift&logoColor=white" alt="Swift tools 6.0">
   <img src="https://img.shields.io/badge/license-MIT-6a6ae6" alt="MIT License">
   <img src="https://img.shields.io/badge/menu_bar-native-34c759" alt="Native menu bar app">
 </p>
@@ -157,9 +157,9 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
   <img src="docs/settings.png" width="330" alt="Settings: look picker, menu bar usage, alerts, launch at login">
 </p>
 
-- **Menu bar.** A ring with your Claude usage for the week. If another account
-  needs attention (running out early, burning fast), it shows that one instead,
-  with its icon.
+- **Menu bar.** A ring with the recommended account's usage, or the account
+  that most needs attention. When neither applies, it shows Claude. Unknown
+  readings show a question mark; old readings are dimmed.
 - **Your usage.** Claude (the same numbers `/usage` shows in Claude Code),
   ChatGPT (from your account, through the Codex app) and Grok (from Grok Bot's
   cached reading). One line each with "% used" and when the week comes back,
@@ -171,17 +171,31 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
 - **Alerts.** A notification when you're burning faster than usual (choose
   Sensitive, Balanced or Relaxed), when you're on track to run out before a
   reset, when a week resets, and the day before a free reset would go unused.
-  Each one is sent once, then it stays quiet.
+  Run-out warnings are limited to once per allowance window, reset reminders
+  to once per grant, and fast-use warnings have a cooldown.
 
 ## Share your week
 
-The share button in Settings copies a card of your current readings and opens
-it in your image viewer. Every percentage says “used”; stale or renewed-window
-readings are excluded. You decide whether to save or post it.
+**Share** opens a preview of your **My AI week** Story, sized for Instagram
+(1080 × 1920). Choose **Copy image** or **Save image** when you're happy with
+it. Nothing is posted or copied just by opening the preview.
+
+The card shows observed allowance use for each account and days with recorded
+increases. With enough comparable history from both weeks, it highlights a
+change such as “26× my observed ChatGPT allowance use.” It compares the same
+part of each calendar week, not a partial week against a full one. Until then,
+it shows that your history is still taking shape.
+
+These are **allowance percentage points**, not tokens, requests, agent counts
+or productivity. One point means 1% of that plan's allowance. Refills can take
+observed use above 100 points; different plans' points aren't comparable.
+Missing periods and resets are not reconstructed. No prompts, account details,
+project names or file paths appear on the card.
 
 <p align="center">
-  <img src="docs/stat-card.png" width="420" alt="My AI week share card: weekly usage across Claude, ChatGPT and Grok">
+  <img src="docs/weekly-recap.png" width="270" alt="Demo My AI week Story showing a qualified comparison and observed allowance use per account">
 </p>
+<p align="center"><em>Illustrative demo data, not someone's actual usage.</em></p>
 
 There's also a small [Raycast](https://raycast.com) extension in
 [`raycast/`](raycast/) with a menu bar command for live Claude usage.
@@ -199,6 +213,8 @@ There's also a small [Raycast](https://raycast.com) extension in
   New observations can be collected afterwards; disable the page reader to
   stop collecting page data. The app does not collect browsing history or
   screen recordings.
+- Usage samples stay on your Mac for up to 21 days, capped at 8,000 samples
+  per provider. The same local history powers forecasts and weekly recaps.
 - Your Claude OAuth token is read from the Keychain per request. It's never
   stored or logged.
 - ChatGPT is read by asking the official Codex program, which uses its own

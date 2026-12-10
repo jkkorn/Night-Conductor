@@ -187,6 +187,7 @@ extension AppState {
                            now: Date = Date()) {
         historyGeneration += 1
         historyClearedAt = now
+        WeeklyRecapExporter.discardPreview()
         LocalHistory.clearAll(defaults: defaults, samplesURL: samplesURL)
         defaults.set(now, forKey: LocalHistory.cutoffKey)
         sampleLog = UsageSampleLog()

@@ -150,6 +150,9 @@ enum BurnForecast {
         let start = usage.windowStart ?? .distantPast
         let currentSamples = samples.filter { sample in
             guard sample.at >= start, sample.at <= usage.readAt else { return false }
+            // Invalid observations must still break continuity after filtering
+            // by renewal; removing them could join their valid neighbors.
+            if !sample.percent.isFinite || !(0...100).contains(sample.percent) { return true }
             return sameWindow(sample.resetsAt, usage.weekly.resetsAt)
         }
         let recent = recentRate(samples: currentSamples, now: now)

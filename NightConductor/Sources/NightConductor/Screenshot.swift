@@ -27,6 +27,13 @@ enum Screenshotter {
         if let look { arguments[Look.key] = look }
         arguments[ClaudeUsagePage.enabledKey] = false
         arguments[WorkScheduleSettings.enabledKey] = false
+        if showSettings && stateName == "workHours" {
+            arguments[WorkScheduleSettings.enabledKey] = true
+            arguments[WorkScheduleSettings.startHourKey] = 9
+            arguments[WorkScheduleSettings.endHourKey] = 17
+            arguments[WorkScheduleSettings.weekdaysKey] = WorkScheduleSettings.defaultDays
+            arguments[WorkScheduleSettings.sourceKey] = "assumed"
+        }
         defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         defer { defaults.setVolatileDomain(previousArguments, forName: UserDefaults.argumentDomain) }
         let state = demoState(stateName)

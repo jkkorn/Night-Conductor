@@ -109,6 +109,11 @@ enum FreeResetLine {
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)
         }
+        if case .keep(_, let next) = row.advice {
+            guard let next else { return "Expiry not reported. Check the provider before using a reset." }
+            let countdown = next.timeIntervalSince(now) < 48 * 3600 ? " (\(ResetWatch.countdown(to: next, now: now)))" : ""
+            return "Next expires \(next.formatted(.dateTime.month(.abbreviated).day().hour().minute()))\(countdown)."
+        }
         return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage)
     }
 }

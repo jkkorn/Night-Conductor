@@ -211,12 +211,9 @@ enum ResetPlanner {
             let tail = next.map { ", the next expires \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
             return "\(plural(count))\(tail). Nothing to do this week."
         case .spendThenRedeem(let r, let deadline, let room):
-            let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
-            let perDay = Int((room / days).rounded())
-            let last = r.expiresAt.map { $0 > deadline.addingTimeInterval(60) } ?? false
-                ? " before your week renews \(when(deadline))" : ""
-            return "Free reset \(expiryFact(r, deadline: deadline, when: when)). Use the \(Int(room.rounded()))% "
-                + "you have left first (about \(perDay)% a day), then use the reset\(last)."
+            return "Free reset \(expiryFact(r, deadline: deadline, when: when)). "
+                + "You have \(Int(room.rounded()))% available for useful work. Use the reset before "
+                + "\(when(deadline)) (\(ResetWatch.countdown(to: deadline, now: now))); use your current allowance first."
         case .redeemWhenOut(let r, let out, let deadline):
             return "You'll run out \(when(out)). Use your free reset then. It \(expiryFact(r, deadline: deadline, when: when))."
         case .redeemNow(let r, let deadline):

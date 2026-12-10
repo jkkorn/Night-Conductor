@@ -100,8 +100,21 @@ final class ResetPlannerTests: XCTestCase {
         let r = reset("a", expiresIn: 2 * day)
         let s = ResetPlanner.sentence(.spendThenRedeem(reset: r, deadline: r.expiresAt!, roomLeft: 40), provider: .chatgpt, now: now)
         XCTAssertTrue(s.contains("40%"), s)
-        XCTAssertTrue(s.contains("20% a day"), s)
+        XCTAssertTrue(s.contains("in 2d"), s)
+        XCTAssertFalse(s.contains("% a day"), s)
         XCTAssertFalse(s.contains("\u{2014}"), "no em dashes")
+    }
+
+    func testOvernightRedeemByCopyKeepsExpiryDistinctAndAvoidsDailyTarget() {
+        let renewal = now.addingTimeInterval(10 * 3600)
+        let r = reset("overnight", expiresIn: 24 * 3600)
+        let advice = advise(usage(77, resetsIn: 10 * 3600, resets: [r]))
+        XCTAssertEqual(advice, .spendThenRedeem(reset: r, deadline: renewal, roomLeft: 23))
+        let copy = ResetPlanner.sentence(advice, provider: .chatgpt, now: now)
+        XCTAssertTrue(copy.contains("in 10h"), copy)
+        XCTAssertTrue(copy.contains(renewal.formatted(.dateTime.weekday(.abbreviated).hour().minute())), copy)
+        XCTAssertTrue(copy.contains("expires \(r.expiresAt!.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"), copy)
+        XCTAssertFalse(copy.contains("% a day"), copy)
     }
 
     func testAgendaIsSortedAndIncludesExpiries() {
@@ -192,7 +205,7 @@ final class PlannerReviewFixTests: XCTestCase {
 
     // #7: at the limit with no known renewal is not "nothing to do".
     func testAtLimitWithUnknownRenewal() {
-        let r = FreeReset(id: "a", title: "x", expiresAt: now.addingTimeInterval(30 * day))
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: now.addingTimeInterval(30 * day))
         let a = ResetPlanner.advice(for: usage(100, resetsIn: nil, resets: [r]), runsOutAt: nil, now: now)
         XCTAssertEqual(a, .atLimit(wait: nil, count: 1))
         XCTAssertEqual(ResetPlanner.sentence(a, provider: .chatgpt, now: now), "At the limit. A free reset would get you going now.")
@@ -308,7 +321,7 @@ final class RealisticAdviceTests: XCTestCase {
         u.freeResets = [FreeReset(id: "a", title: "Full reset", expiresAt: renews)]
         let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
         let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
-        XCTAssertTrue(s.contains("Use the 30%"), s)
+        XCTAssertTrue(s.contains("30% available"), s)
         XCTAssertFalse(s.contains("unused"), s)
     }
 }

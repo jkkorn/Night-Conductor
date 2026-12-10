@@ -49,9 +49,20 @@ final class ResetWatchTests: XCTestCase {
 
     func testCountdownWords() {
         XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(40 * 60), now: now), "in 40m")
-        XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(14 * 3600 + 600), now: now), "in 14h")
+        XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(14 * 3600 + 600), now: now), "in 14h 10m")
         XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(2 * 86_400 + 3 * 3600), now: now), "in 2d 3h")
         XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(-5), now: now), "now")
+    }
+
+    func testImminentCountdownBoundariesDoNotAddACalendarDay() {
+        let cases: [(TimeInterval, String)] = [
+            (0, "now"), (59, "in less than 1m"), (60, "in 1m"),
+            (3599, "in 59m"), (3600, "in 1h"), (7140, "in 1h 59m"),
+            (86400, "in 24h"), (172799, "in 47h 59m"), (172800, "in 2d")
+        ]
+        for (seconds, expected) in cases {
+            XCTAssertEqual(ResetWatch.countdown(to: now.addingTimeInterval(seconds), now: now), expected)
+        }
     }
 
     func testFreeResetHonestyPerProvider() {
@@ -78,7 +89,7 @@ final class AtLimitStatusTests: XCTestCase {
         XCTAssertEqual(status, .atLimit)
         let s = status.sentence(usage: claude(100), assessment: a, now: now)
         XCTAssertTrue(s.hasPrefix("At the weekly limit."), s)
-        XCTAssertTrue(s.contains("in 1d 12h"), s)
+        XCTAssertTrue(s.contains("in 36h"), s)
     }
 
     func testHeadlineSaysAtItsLimit() {

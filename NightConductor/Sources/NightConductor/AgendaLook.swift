@@ -48,6 +48,21 @@ struct AgendaLook: View {
             if rows.contains(where: { $0.usage.isResetSinceReading }) {
                 Text("? = no reading since renewal").font(mono).foregroundStyle(Self.dim)
             }
+            ForEach(rows.filter { !$0.usage.freeResets.isEmpty }) { row in
+                let inventory = ResetInventorySummary(resets: row.usage.freeResets)
+                if inventory.count > 0 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(row.usage.provider.displayName) · \(inventory.label)").font(mono)
+                            .foregroundStyle(Self.paper)
+                            .accessibilityLabel("\(row.usage.provider.displayName): \(inventory.accessibilityLabel)")
+                        if let note = inventory.scopeNote {
+                            Text(note).font(mono).foregroundStyle(Self.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
             if state.claudeReadingIsStale {
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
                     Text("!").font(mono).foregroundStyle(Self.amber)
@@ -78,7 +93,8 @@ struct AgendaLook: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if rows.contains(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
+            if rows.contains(where: { $0.usage.provider == .claude && ($0.usage.freeResets.isEmpty
+                || ResetInventorySummary(resets: $0.usage.freeResets).scopeNote != nil) }) {
                 Link("claude free resets: check in claude ↗", destination: UsageSummary.claudeUsagePage)
                     .font(mono).foregroundStyle(Self.dim)
             }
@@ -128,7 +144,7 @@ struct AgendaLook: View {
         case .spendThenRedeem(_, _, let room) where e.kind == .redeemBy:
             return "spend the \(Int(room.rounded()))% left first"
         case .redeemWhenOut(_, let out, _) where e.kind == .redeemBy:
-            return "you run out \(out.formatted(.dateTime.weekday(.abbreviated)).lowercased()): use it then"
+            return "you run out \(ResetWatch.deadline(out, now: Date()).lowercased()): use it then"
         case .redeemNow where e.kind == .redeemBy:
             return "you're near the limit: use it now"
         case .coverShortfall(_, let n) where e.kind == .runsOut:

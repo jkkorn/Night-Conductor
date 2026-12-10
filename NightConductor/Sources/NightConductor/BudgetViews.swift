@@ -35,15 +35,19 @@ enum PaceStatus: Equatable {
         if let runOut = usage.currentRunOut(a.runsOutAt, now: now) { return .runsOut(runOut) }
         // A forecast that elapsed while the Mac slept needs a new reading.
         if a.runsOutAt != nil { return .unknown }
-        guard let even = a.evenPacePercent else { return .unknown }
+        let used = usage.weekly.utilization
+        guard let even = a.evenPacePercent else {
+            return used >= ResetPlanner.nearLimit ? .close : .unknown
+        }
         // A few hours into a week, "ahead of pace" is noise: 5% against a
         // nearly empty clock. Judge pace only once there's half a day of it.
         if let start = usage.windowStart, usage.readAt.timeIntervalSince(start) < BurnForecast.minElapsedForProjection {
             return .unknown
         }
-        let used = usage.weekly.utilization
         if used > even + aheadMargin { return .ahead }
-        return used > even ? .close : .onPace
+        // Low measured headroom must not sound reassuring, but must also
+        // never downgrade an existing ahead-of-schedule warning above.
+        return used >= ResetPlanner.nearLimit || used > even ? .close : .onPace
     }
 
     /// "use it all by Wednesday at 15:00, about 2 days before it resets".
@@ -58,23 +62,27 @@ enum PaceStatus: Equatable {
         return "use it all by \(when), \(early) before it renews"
     }
 
-    func sentence(usage: ProviderUsage, assessment a: BurnAssessment, now: Date = Date()) -> String {
-        let reset = usage.weekly.resetsAt.map { Self.possessiveDay($0, now: now) + " renewal" } ?? "the renewal"
+    func sentence(usage: ProviderUsage, assessment a: BurnAssessment, now: Date = Date(),
+                  calendar: Calendar = .current) -> String {
+        let renewal = usage.weekly.resetsAt.map { "Renews \(ResetWatch.deadline($0, now: now, calendar: calendar))." }
+        if (self == .ahead || self == .close), usage.weekly.utilization >= ResetPlanner.nearLimit {
+            return "Near the weekly limit: \(UsageWording.used(usage.weekly.utilization))."
+                + (renewal.map { " \($0)" } ?? "")
+        }
         switch self {
         case .atLimit:
             guard let resets = usage.weekly.resetsAt, resets > now else {
                 return "At the weekly limit. It comes back when the week renews."
             }
-            return "At the weekly limit. It comes back "
-                + "\(resets.formatted(.dateTime.weekday(.wide).hour().minute())), \(ResetWatch.countdown(to: resets, now: now))."
+            return "At the weekly limit. Renews \(ResetWatch.deadline(resets, now: now, calendar: calendar))."
         case .onPace:
-            return "On track. You should reach \(reset) with room to spare."
+            return "On track, with room to spare." + (renewal.map { " \($0)" } ?? "")
         case .ahead:
-            return "Using it faster than the week is passing. Ease off a little to reach \(reset)."
+            return "Using allowance ahead of schedule. Ease off until renewal." + (renewal.map { " \($0)" } ?? "")
         case .runsOut(let date):
             return "At this pace you\u{2019}ll \(Self.runOutPhrase(date, resets: usage.weekly.resetsAt))."
         case .close:
-            return "On track, but close. At this pace you\u{2019}ll use nearly all of it by \(reset)."
+            return "Close: you may use nearly all of this week's allowance." + (renewal.map { " \($0)" } ?? "")
         case .burningHot:
             let recent = a.recentRate.map { "\(SafeNumber.int($0))% used in the last hour" } ?? "a lot used in the last hour"
             let multiple = a.usualRate
@@ -89,14 +97,6 @@ enum PaceStatus: Equatable {
         case .unknown:
             return "Not enough information to estimate pace yet."
         }
-    }
-
-    /// "today’s", "tomorrow’s" or "Friday’s".
-    static func possessiveDay(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        if calendar.isDate(date, inSameDayAs: now) { return "today\u{2019}s" }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
-           calendar.isDate(date, inSameDayAs: tomorrow) { return "tomorrow\u{2019}s" }
-        return date.formatted(.dateTime.weekday(.wide)) + "\u{2019}s"
     }
 
     var symbol: String {

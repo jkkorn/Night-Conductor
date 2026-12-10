@@ -24,10 +24,10 @@ final class UsageLanguageTests: XCTestCase {
         XCTAssertEqual(UsageWording.used(51.94), "52% used")
     }
 
-    func testOnTrackSentenceMatchesClaudesPhrasing() {
+    func testOnTrackSentenceIncludesCountdown() {
         let s = PaceStatus.of(usage(20), assessment(), now: now).sentence(usage: usage(20), assessment: assessment(), now: now)
-        XCTAssertTrue(s.hasPrefix("On track."), s)
-        XCTAssertTrue(s.contains("renewal with room to spare"), s)
+        XCTAssertTrue(s.hasPrefix("On track, with room to spare."), s)
+        XCTAssertTrue(s.contains("Renews in 3d"), s)
     }
 
     func testEverySentenceAvoidsRemainingLanguageAndDashes() {
@@ -59,7 +59,49 @@ final class UsageLanguageTests: XCTestCase {
         XCTAssertNil(a.runsOutAt, "8h short of a reset 5 days out must not raise a run-out warning")
         XCTAssertEqual(PaceStatus.of(chatgpt, a, now: now), .close)
         let s = PaceStatus.close.sentence(usage: chatgpt, assessment: a, now: now)
-        XCTAssertTrue(s.hasPrefix("On track, but close."), s)
+        XCTAssertTrue(s.hasPrefix("Close:"), s)
+    }
+
+    func testOvernightRenewalUsesHoursAndExactTimeAcrossMidnight() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        calendar.locale = Locale(identifier: "en_GB")
+        let renewal = calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 2))!
+        for (hours, minutes, countdown) in [(10, 0, "in 10h"), (2, 30, "in 2h"), (1, 30, "in 1h 30m")] {
+            let clock = renewal.addingTimeInterval(-Double(hours * 3600 + minutes * 60))
+            let reading = ProviderUsage(provider: .claude, source: "Claude", plan: nil,
+                                        weekly: UsageWindow(utilization: 94, resetsAt: renewal), readAt: clock)
+            for status in [PaceStatus.close, .ahead, .onPace, .atLimit] {
+                let copy = status.sentence(usage: reading, assessment: .unknown, now: clock, calendar: calendar)
+                XCTAssertTrue(copy.contains(countdown), copy)
+                XCTAssertTrue(copy.contains("02:00"), copy)
+                XCTAssertTrue(copy.contains("Fri"), copy)
+                XCTAssertFalse(copy.contains("tomorrow"), copy)
+            }
+        }
+    }
+
+    func testLittleMeasuredHeadroomCannotBeReassuringEvenWithNoForecast() {
+        let renewal = now.addingTimeInterval(10 * 3600)
+        let current = ProviderUsage(provider: .claude, source: "Claude", plan: nil,
+                                    weekly: UsageWindow(utilization: 94, resetsAt: renewal), readAt: now)
+        for a in [assessment(even: 98), .unknown] {
+            let status = PaceStatus.of(current, a, now: now)
+            XCTAssertEqual(status, .close)
+            let copy = status.sentence(usage: current, assessment: a, now: now)
+            XCTAssertTrue(copy.contains("94% used"), copy)
+            XCTAssertTrue(copy.contains("in 10h"), copy)
+            XCTAssertFalse(copy.contains("room to spare"), copy)
+            XCTAssertFalse(copy.contains("On track"), copy)
+        }
+        let ahead = PaceStatus.of(current, assessment(even: 70), now: now)
+        XCTAssertEqual(ahead, .ahead, "Low headroom must not downgrade an existing warning")
+        XCTAssertNotNil(ahead.warningTint)
+        XCTAssertGreaterThanOrEqual(UsageSummary.urgency(ahead), 3)
+        let stale = ProviderUsage(provider: .claude, source: "Claude", plan: nil,
+                                  weekly: current.weekly, readAt: now.addingTimeInterval(-25 * 3600))
+        XCTAssertEqual(PaceStatus.of(stale, .unknown, now: now), .stale(stale.readAt))
+        XCTAssertEqual(PaceStatus.of(current, .unknown, now: renewal), .resetSinceReading)
     }
 
     func testRunOutSentenceSaysWhenAndHowEarly() {

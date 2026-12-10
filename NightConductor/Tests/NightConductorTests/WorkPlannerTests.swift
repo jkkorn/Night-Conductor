@@ -265,8 +265,8 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertEqual(result.kind, .useReset)
         XCTAssertEqual(result.provider, .claude)
         XCTAssertEqual(result.headline, "Use Claude’s free reset before you finish work")
-        XCTAssertTrue(result.detail.contains("free reset expires Fri"), result.detail)
-        XCTAssertTrue(result.detail.contains("by the end of work Thu"), result.detail)
+        XCTAssertTrue(result.detail.contains("free reset expires in 9h (Fri"), result.detail)
+        XCTAssertTrue(result.detail.contains("before work ends in 1h (Thu"), result.detail)
         XCTAssertTrue(result.detail.contains("restore about 87% of the weekly allowance"), result.detail)
         XCTAssertEqual(result.exactDeadline, expiry)
         XCTAssertEqual(result.exactRenewal, renewal)
@@ -299,8 +299,8 @@ final class WorkPlannerTests: XCTestCase {
                                                             schedule: workweek, now: now, calendar: local))
         XCTAssertEqual(result.exactDeadline, renewal)
         XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
-        XCTAssertTrue(result.detail.contains("free reset expires Sat"), result.detail)
-        XCTAssertTrue(result.detail.contains("Claude renews Fri"), result.detail)
+        XCTAssertTrue(result.detail.contains("free reset expires in 2d 3h (Sat"), result.detail)
+        XCTAssertTrue(result.detail.contains("Claude renews in 9h (Fri"), result.detail)
     }
 
     func testNoResetActionForUnconfirmedOrLowValueGrant() {
@@ -358,8 +358,8 @@ final class WorkPlannerTests: XCTestCase {
                 XCTAssertEqual(result.kind, expected)
                 XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
                 XCTAssertEqual(result.exactDeadline, expiry)
-                XCTAssertTrue(result.detail.contains("Use it by the end of work Thu"), result.detail)
-                XCTAssertTrue(result.detail.contains("Its free reset expires Fri"), result.detail)
+                XCTAssertTrue(result.detail.contains("Use it before work ends in 8h (Thu"), result.detail)
+                XCTAssertTrue(result.detail.contains("Its free reset expires in 16h (Fri"), result.detail)
                 XCTAssertEqual(result.detail.contains("If you hit the limit sooner, use the reset then"),
                                expected == .planReset, result.detail)
             }

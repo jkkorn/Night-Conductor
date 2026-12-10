@@ -96,16 +96,24 @@ struct LedgerLook: View {
                 .padding(.top, Design.l).padding(.bottom, Design.s)
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
+                    let inventory = ResetInventorySummary(resets: row.usage.freeResets)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.usage.freeResetsAvailable > 0
-                             ? "\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable) available"
+                        Text(inventory.count > 0
+                             ? "\(row.usage.provider.displayName): \(inventory.label)"
                              : "\(row.usage.provider.displayName) free resets")
                             .font(.callout)
+                            .accessibilityLabel(inventory.count > 0
+                                ? "\(row.usage.provider.displayName): \(inventory.accessibilityLabel)"
+                                : "\(row.usage.provider.displayName) free resets")
+                        if let note = inventory.scopeNote {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text(FreeResetLine.text(row))
                             .font(.caption)
                             .foregroundStyle(row.urgent ? Self.amberText : row.wantsAction ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
+                        if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
                             Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)
                         }
                     }

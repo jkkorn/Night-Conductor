@@ -29,7 +29,9 @@ final class WorkScheduleSettingsTests: XCTestCase {
                                   weekly: UsageWindow(utilization: 30, resetsAt: renewal), readAt: now)
         let hint = WorkDeadlineHint.text(usages: [usage], schedule: schedule, now: now, calendar: calendar)
         XCTAssertTrue(hint?.contains("Thursday") == true)
-        XCTAssertTrue(hint?.contains("ChatGPT renews Friday") == true)
+        XCTAssertTrue(hint?.contains("5h of scheduled work left") == true)
+        XCTAssertTrue(hint?.contains("ChatGPT renews in 14h") == true)
+        XCTAssertTrue(hint?.contains("Fri") == true)
         XCTAssertNil(WorkDeadlineHint.text(usages: [usage], schedule: nil, now: now, calendar: calendar))
         let old = ProviderUsage(provider: .chatgpt, source: "Codex", plan: nil,
                                 weekly: UsageWindow(utilization: 30, resetsAt: renewal),

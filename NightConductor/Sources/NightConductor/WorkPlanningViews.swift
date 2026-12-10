@@ -82,8 +82,10 @@ enum WorkDeadlineHint {
         let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar,
                                      timeZone: calendar.timeZone).weekday(.wide).hour().minute()
         let end = deadline.formatted(style)
-        let exact = renewal.formatted(style)
-        return "Your scheduled work ends \(end); \(usage.provider.displayName) renews \(exact)."
+        let minutes = SafeNumber.int(schedule.workSeconds(from: now, to: deadline, calendar: calendar) / 60)
+        let workLeft = minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h" + (minutes % 60 == 0 ? "" : " \(minutes % 60)m")
+        let opportunity = minutes > 0 ? "About \(workLeft) of scheduled work left. " : ""
+        return opportunity + "Work ends \(end); \(usage.provider.displayName) renews \(ResetWatch.deadline(renewal, now: now, calendar: calendar))."
     }
 }
 

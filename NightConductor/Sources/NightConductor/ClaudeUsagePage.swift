@@ -333,10 +333,9 @@ extension FreeReset {
     /// Gives back the whole week ("Weekly reset", ChatGPT's "Full reset"),
     /// as opposed to one model's allowance ("Fable reset").
     var isWholeWeek: Bool {
-        let t = title.lowercased()
-        if t.hasPrefix("weekly") || t.hasPrefix("full") || t.hasPrefix("rate limit") { return true }
-        // "<Model> reset" refills one model only (Claude: "doesn't reset
-        // your whole week"). Anything else we assume is a full reset.
-        return !t.hasSuffix(" reset")
+        let t = title.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        if ["weekly reset", "full reset", "rate limit reset"].contains(t) { return true }
+        // An unrecognized label is not evidence of a whole-week refill.
+        return false
     }
 }

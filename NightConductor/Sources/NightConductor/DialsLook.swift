@@ -35,16 +35,24 @@ struct DialsLook: View {
             if !resetRows.isEmpty {
                 VStack(alignment: .leading, spacing: Design.m) {
                     ForEach(resetRows) { row in
+                        let inventory = ResetInventorySummary(resets: row.usage.freeResets)
                         VStack(alignment: .leading, spacing: Design.xs) {
-                            let label = row.usage.freeResetsAvailable > 0
-                                ? "\(row.usage.provider.displayName): \(UsageWording.freeResets(row.usage.freeResetsAvailable))."
+                            let label = inventory.count > 0
+                                ? "\(row.usage.provider.displayName): \(inventory.label)."
                                 : "\(row.usage.provider.displayName) free resets:"
                             Text(label).bold().foregroundStyle(Self.terracotta)
+                                .accessibilityLabel(inventory.count > 0
+                                    ? "\(row.usage.provider.displayName): \(inventory.accessibilityLabel)"
+                                    : "\(row.usage.provider.displayName) free resets")
+                            if let note = inventory.scopeNote {
+                                Text(note).foregroundStyle(Self.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             if state.workRecommendation != nil || state.bestMove?.id != row.id {
                                 Text(FreeResetLine.text(row))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
+                            if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
                                 Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
                             }
                         }
@@ -172,7 +180,8 @@ private struct Dial: View {
             Text(caption)
                 .font(.caption)
                 .foregroundStyle(warning ? DialsLook.terracotta : DialsLook.muted)
-                .lineLimit(1).minimumScaleFactor(0.8)
+                .lineLimit(2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DialsAccessibility.label(row))

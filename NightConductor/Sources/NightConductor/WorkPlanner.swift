@@ -169,11 +169,11 @@ enum WorkPlanner {
         let name = usage.provider.displayName
         let used = SafeNumber.int(usage.weekly.utilization)
         let headline: String
-        var detail = "\(name) is \(used)% used. Its free reset expires \(window.when(expiry)). "
-        if exact < expiry { detail += "\(name) renews \(window.when(exact)). " }
+        var detail = "\(name) is \(used)% used. Its free reset expires \(ResetWatch.deadline(expiry, now: window.now, calendar: window.calendar)). "
+        if exact < expiry { detail += "\(name) renews \(ResetWatch.deadline(exact, now: window.now, calendar: window.calendar)). " }
         if deadline.effective < exact {
             headline = "Use \(name)’s free reset before you finish work"
-            detail += "Use it by the end of work \(window.when(deadline.effective)). "
+            detail += "Use it before work ends \(ResetWatch.deadline(deadline.effective, now: window.now, calendar: window.calendar)). "
         } else if exact < expiry {
             headline = "Use \(name)’s free reset before renewal"
         } else {

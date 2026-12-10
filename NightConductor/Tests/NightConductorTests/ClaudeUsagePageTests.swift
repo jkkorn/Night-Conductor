@@ -96,6 +96,19 @@ final class ClaudeUsagePageTests: XCTestCase {
         u.freeResets = [fable]
         XCTAssertEqual(ResetPlanner.advice(for: u, runsOutAt: nil, now: now), .keep(count: 1, nextExpiry: fable.expiresAt))
     }
+
+    func testUnknownResetScopeCannotPromiseAWholeWeekRefill() {
+        for title in ["Bonus credit", "Reset", "New model reset", "Weekly gift", "Full discount"] {
+            let grant = FreeReset(id: "unknown", title: title, expiresAt: now.addingTimeInterval(3600))
+            XCTAssertFalse(grant.isWholeWeek, title)
+            var usage = ProviderUsage(provider: .claude, source: "Claude", plan: nil,
+                                      weekly: UsageWindow(utilization: 94, resetsAt: now.addingTimeInterval(10 * 3600)),
+                                      readAt: now)
+            usage.freeResets = [grant]
+            XCTAssertEqual(ResetPlanner.advice(for: usage, runsOutAt: nil, now: now),
+                           .keep(count: 1, nextExpiry: grant.expiresAt))
+        }
+    }
 }
 
 final class ClaudeUsagePageWeekTests: XCTestCase {

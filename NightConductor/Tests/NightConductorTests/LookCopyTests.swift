@@ -37,7 +37,7 @@ final class LookCopyTests: XCTestCase {
         let rows = [row(.chatgpt, used: 55), row(.claude, used: 70)]
         let card = DialsCard.of(rows: rows, bestMove: nil, now: now)
         XCTAssertEqual(card.title, "HEADS UP")
-        XCTAssertTrue(card.sentence.hasPrefix("Claude: Using it faster"), card.sentence)
+        XCTAssertTrue(card.sentence.hasPrefix("Claude: Using allowance ahead of schedule"), card.sentence)
     }
 
     func testBestMoveStillLeads() {

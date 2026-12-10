@@ -20,15 +20,25 @@ enum ResetWatch {
         return current.timeIntervalSince(previous) > 60 || previous <= now
     }
 
-    /// "in 40m", "in 14h", "in 2d 3h", "now".
+    /// Deadlines within 48 hours retain minutes rather than dropping most
+    /// of an hour immediately after an exact-hour reading.
     static func countdown(to date: Date, now: Date) -> String {
-        let minutes = SafeNumber.int(date.timeIntervalSince(now) / 60, .towardZero)
-        guard minutes > 0 else { return "now" }
+        let seconds = date.timeIntervalSince(now)
+        guard seconds.isFinite, seconds > 0 else { return "now" }
+        let minutes = SafeNumber.int(seconds / 60, .towardZero)
+        guard minutes > 0 else { return "in less than 1m" }
         if minutes < 60 { return "in \(minutes)m" }
         let hours = minutes / 60
-        if hours < 24 { return "in \(hours)h" }
+        if hours < 48, minutes % 60 != 0 { return "in \(hours)h \(minutes % 60)m" }
+        if hours < 48 { return "in \(hours)h" }
         let days = hours / 24, rem = hours % 24
         return rem == 0 ? "in \(days)d" : "in \(days)d \(rem)h"
+    }
+
+    static func deadline(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar,
+                                     timeZone: calendar.timeZone).weekday(.abbreviated).hour().minute()
+        return "\(countdown(to: date, now: now)) (\(date.formatted(style)))"
     }
 
     /// What we can truthfully say about free resets, per provider. ChatGPT

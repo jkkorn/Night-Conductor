@@ -114,22 +114,27 @@ struct FreeResetRow: View {
     var now = Date()
 
     var body: some View {
+        let inventory = ResetInventorySummary(resets: row.usage.freeResets, now: now)
         VStack(alignment: .leading, spacing: Design.xs) {
             HStack(spacing: Design.s) {
                 ProviderIcon(provider: row.usage.provider, size: 16)
                 Text(row.usage.provider.displayName).font(.callout).bold()
-                if row.usage.freeResetsAvailable > 0 {
-                    Label(row.usage.freeResetsAvailable == 1 ? "1 free reset" : "\(row.usage.freeResetsAvailable) free resets", systemImage: "gift.fill")
+                if inventory.count > 0 {
+                    Label(inventory.label, systemImage: "gift.fill")
                         .font(.caption).foregroundStyle(.green)
-                        .accessibilityLabel("\(row.usage.freeResetsAvailable) free resets")
+                        .accessibilityLabel(inventory.accessibilityLabel)
                 }
+            }
+            if let note = inventory.scopeNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(FreeResetLine.text(row, now: now))
                 .font(.caption)
                 // A tip reads as a tip; only "act within two days" is warm.
                 .foregroundStyle(row.urgent ? Color.orange : row.wantsAction ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
+            if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
                 Link(destination: UsageSummary.claudeUsagePage) {
                     Label("Check in Claude", systemImage: "arrow.up.forward.app").font(.caption)
                 }

@@ -60,34 +60,28 @@ enum CodexAccountReader {
     /// A server number as an Int, or nil when it isn't a whole, finite,
     /// in-range number (`Int(1e300)` would crash the app).
     static func exactInt(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber else { return nil }
-        let double = number.doubleValue
-        guard double.isFinite else { return nil }
+        guard let double = SafeFile.finiteNumber(value) else { return nil }
         return Int(exactly: double)
     }
 
-    /// At most one account check every 5 minutes (it starts a process and
-    /// makes a network call). A good reading is reused for up to 30 minutes
+    /// At most one account check every 10 minutes (it starts a process and
+    /// makes a network call). A good reading is reused for up to 60 minutes
     /// if a later check fails, then we fall back to the local logs.
     static let minInterval: TimeInterval = 600
     static let maxReuse: TimeInterval = 3600
     private static let cache = ReadingCache()
 
     static func cachedRead(now: Date = Date()) -> ProviderUsage? {
-        if cache.attemptedRecently(now: now, within: minInterval) {
+        guard let attempt = cache.beginAttempt(now: now, within: minInterval) else {
             return cache.reusable(now: now, within: maxReuse)
         }
-        cache.markAttempt(now)
-        if let fresh = read(now: now) {
-            cache.store(fresh)
-            return fresh
-        }
+        cache.completeAttempt(attempt, usage: read(now: now))
         return cache.reusable(now: now, within: maxReuse)
     }
 
     // MARK: - Process
 
-    private static func run(binary: String) -> Data? {
+    static func run(binary: String) -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["app-server"]
@@ -103,14 +97,19 @@ enum CodexAccountReader {
 
         let collected = OutputCollector()
         let answered = DispatchSemaphore(value: 0)
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         output.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
-            if chunk.isEmpty || collected.append(chunk, limit: maxOutputBytes) { answered.signal() }
+            if chunk.isEmpty || collected.append(chunk, limit: maxOutputBytes) {
+                handle.readabilityHandler = nil
+                answered.signal()
+            }
         }
         defer {
             output.fileHandleForReading.readabilityHandler = nil
             try? writer.close()
-            if process.isRunning { process.terminate() }
+            UsageClient.stop(process, exited: exited)
         }
         do { try process.run() } catch { return nil }
 
@@ -123,7 +122,7 @@ enum CodexAccountReader {
 
         let finished = answered.wait(timeout: .now() + timeout) == .success
         output.fileHandleForReading.readabilityHandler = nil
-        return finished || collected.hasAnswer ? collected.data : nil
+        return finished && collected.hasAnswer && !collected.overflowed ? collected.data : nil
     }
 
     // MARK: - Parsing
@@ -131,6 +130,7 @@ enum CodexAccountReader {
     /// Finds the reply to request 2 among the JSON lines and reads the
     /// longest window as "this week". Every value is untrusted and bounded.
     static func parse(_ data: Data, now: Date) -> ProviderUsage? {
+        guard data.count <= maxOutputBytes else { return nil }
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n") {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -140,7 +140,7 @@ enum CodexAccountReader {
             else { continue }
             let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
             guard let weekly = windows.max(by: { minutes($0) < minutes($1) }),
-                  let used = (weekly["usedPercent"] as? NSNumber)?.doubleValue
+                  let used = SafeFile.finiteNumber(weekly["usedPercent"])
             else { return nil }
             let resets = SafeFile.plausibleReset(
                 (weekly["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }, now: now)
@@ -195,38 +195,79 @@ enum CodexAccountReader {
 
 /// Thread-safe buffer for the app-server's output; reports once the reply
 /// we asked for has arrived (or the cap is hit) so we can stop waiting.
-private final class OutputCollector: @unchecked Sendable {
+final class OutputCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var buffer = Data()
-    private(set) var hasAnswer = false
+    private var answered = false
+    private var exceeded = false
+    private var scannedBytes = 0
 
     var data: Data { lock.withLock { buffer } }
+    var hasAnswer: Bool { lock.withLock { answered } }
+    var overflowed: Bool { lock.withLock { exceeded } }
 
     /// Returns true when it's time to stop reading.
     func append(_ chunk: Data, limit: Int) -> Bool {
         lock.withLock {
+            guard !answered, !exceeded else { return true }
+            guard limit >= 0, chunk.count <= limit - min(buffer.count, limit) else {
+                exceeded = true
+                return true
+            }
             buffer.append(chunk)
-            hasAnswer = hasAnswer || buffer.range(of: Data(#""id":2"#.utf8)) != nil
-                && buffer.last == UInt8(ascii: "\n")
-            return hasAnswer || buffer.count >= limit
+            // JSON-RPC whitespace and notification text are legal. Only a
+            // complete reply for request 2 can end the wait; a substring in
+            // another message must never hide the real account response.
+            while let end = buffer[scannedBytes...].firstIndex(of: UInt8(ascii: "\n")) {
+                let line = buffer[scannedBytes..<end]
+                scannedBytes = end + 1
+                if let message = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                   CodexAccountReader.exactInt(message["id"]) == 2,
+                   message["result"] != nil || message["error"] != nil {
+                    answered = true
+                    return true
+                }
+            }
+            if buffer.count == limit { exceeded = true }
+            return exceeded
         }
     }
 }
 
-private final class ReadingCache: @unchecked Sendable {
+final class ReadingCache: @unchecked Sendable {
     private let lock = NSLock()
     private var lastAttempt: Date?
     private var lastGood: ProviderUsage?
+    private var inFlight: UUID?
 
-    func attemptedRecently(now: Date, within interval: TimeInterval) -> Bool {
-        lock.withLock { lastAttempt.map { now.timeIntervalSince($0) < interval } ?? false }
+    /// Checking and reserving the attempt share one lock: simultaneous app
+    /// startup and UI refreshes cannot launch duplicate account processes.
+    func beginAttempt(now: Date, within interval: TimeInterval) -> UUID? {
+        lock.withLock {
+            guard inFlight == nil,
+                  lastAttempt.map({ now.timeIntervalSince($0) >= interval || now < $0 }) ?? true
+            else { return nil }
+            let id = UUID()
+            lastAttempt = now
+            inFlight = id
+            return id
+        }
     }
 
-    func markAttempt(_ now: Date) { lock.withLock { lastAttempt = now } }
-    func store(_ usage: ProviderUsage) { lock.withLock { lastGood = usage } }
+    func completeAttempt(_ id: UUID, usage: ProviderUsage?) {
+        lock.withLock {
+            guard inFlight == id else { return }
+            inFlight = nil
+            // Attempts are serialized and identified, so this is the newest
+            // response even if the system clock moved back since the last one.
+            if let usage { lastGood = usage }
+        }
+    }
 
     func reusable(now: Date, within interval: TimeInterval) -> ProviderUsage? {
-        lock.withLock { lastGood.flatMap { now.timeIntervalSince($0.readAt) < interval ? $0 : nil } }
+        lock.withLock {
+            lastGood.flatMap { (0..<interval).contains(now.timeIntervalSince($0.readAt)) ? $0 : nil }
+        }
     }
 }
 

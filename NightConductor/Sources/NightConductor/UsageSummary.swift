@@ -14,10 +14,12 @@ enum UsageSummary {
     static func headline(_ rows: [Row], now: Date = Date()) -> String {
         var problems: [String] = []
         var onTrack: [String] = []
+        var learning: [String] = []
         for row in rows {
             let name = row.usage.provider.displayName
             switch PaceStatus.of(row.usage, row.assessment, now: now) {
-            case .onPace, .unknown: onTrack.append(name)
+            case .onPace: onTrack.append(name)
+            case .unknown: learning.append(name)
             case .atLimit: problems.append("\(name) is at its weekly limit.")
             case .close: problems.append("\(name) is cutting it close.")
             case .ahead: problems.append("\(name) is ahead of pace.")
@@ -27,10 +29,16 @@ enum UsageSummary {
             case .resetSinceReading: problems.append("\(name)\u{2019}s week renewed; open \(name) to update it.")
             }
         }
-        guard !problems.isEmpty else { return allOnTrack(count: onTrack.count) }
-        guard !onTrack.isEmpty else { return problems.joined(separator: " ") }
-        let verb = onTrack.count == 1 ? "is" : "are"
-        return (problems + ["\(list(onTrack)) \(verb) on track."]).joined(separator: " ")
+        if problems.isEmpty && learning.isEmpty { return allOnTrack(count: onTrack.count) }
+        if !onTrack.isEmpty {
+            let verb = onTrack.count == 1 ? "is" : "are"
+            problems.append("\(list(onTrack)) \(verb) on track.")
+        }
+        if !learning.isEmpty {
+            let possessive = learning.count == 1 ? "\(learning[0])’s" : "\(list(learning))’s"
+            problems.append("\(possessive) pace isn’t known yet.")
+        }
+        return problems.joined(separator: " ")
     }
 
     /// The account the menu bar should show instead of Claude: only one that
@@ -99,6 +107,7 @@ struct MenuBarReading: Equatable {
     let help: String
 
     static func of(_ usage: ProviderUsage, signInExpired: Bool, now: Date = Date()) -> MenuBarReading {
+        let usage = usage.normalized(now: now)
         let name = usage.provider.displayName
         let expired = signInExpired && usage.provider == .claude
         if usage.isResetSinceReading {
@@ -107,7 +116,7 @@ struct MenuBarReading: Equatable {
                                   help: "\(name)'s week reset since the last reading, so today's usage isn't known yet.\(why)")
         }
         let pct = usage.weekly.utilization
-        let old = now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter
+        let old = usage.isOld(now: now)
         var help = "\(name): \(UsageWording.used(pct)) this week"
         if expired { help += ". From the last reading: Claude's sign-in expired, open Claude Code to refresh it" }
         else if old { help += ". From \(usage.readAt.formatted(.dateTime.weekday(.wide).hour().minute()))" }

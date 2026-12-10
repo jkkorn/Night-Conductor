@@ -1,8 +1,8 @@
 # Packaging & distribution
 
 Signing only affects the **binaries you ship**; the source stays MIT and
-contributors keep building ad-hoc from source for free. Your account:
-Your Apple ID and Team ID (find the Team ID at developer.apple.com → Membership).
+contributors keep building ad-hoc from source for free. Use your own Apple ID
+and Team ID (find it at developer.apple.com → Membership).
 
 The whole setup is about ten minutes, once. After that, every release is a
 single `./release.sh`.
@@ -19,14 +19,13 @@ signature gets a brand new identity on every build:
 
 ## One-time setup
 
-### 0. Renew the Apple Developer membership
-It is currently expired. Renew it in the **Apple Developer** app (Account →
-Renew), or at developer.apple.com/account, for $99/yr. The certificate in the
-next step cannot be created until the membership is active again.
+### 0. Check Apple Developer membership
+A valid Apple Developer membership is required for a Developer ID certificate
+and notarization. Check your own account at developer.apple.com/account.
 
 ### 1. Create a "Developer ID Application" certificate
-You currently have only an *Apple Development* cert, which can't sign apps for
-distribution outside the App Store. Create the Developer ID one:
+An *Apple Development* certificate is for local development. For public
+distribution outside the App Store, create a Developer ID certificate:
 
 - **Xcode** → Settings → Accounts → select your Apple ID → **Manage
   Certificates…** → **+** → **Developer ID Application**.

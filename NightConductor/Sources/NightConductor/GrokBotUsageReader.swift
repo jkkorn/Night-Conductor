@@ -21,7 +21,7 @@ enum GrokBotUsageReader {
             || FileManager.default.fileExists(atPath: defaultDir.path)
     }
 
-    static func read(dir: URL = defaultDir) -> ProviderUsage? {
+    static func read(dir: URL = defaultDir, now: Date = Date()) -> ProviderUsage? {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
         // Several accounts can be signed in over time; take the freshest reading.
         return names
@@ -29,14 +29,14 @@ enum GrokBotUsageReader {
             .compactMap { name -> ProviderUsage? in
                 let url = dir.appendingPathComponent(name)
                 guard SafeFile.isRegularNonSymlink(url), SafeFile.isInside(url, root: dir) else { return nil }
-                return SafeFile.readAll(url, maxBytes: maxBlobBytes).flatMap(parse)
+                return SafeFile.readAll(url, maxBytes: maxBlobBytes).flatMap { parse($0, now: now) }
             }
             .max { $0.readAt < $1.readAt }
     }
 
     /// Accepts only `<base32>.blob` (RFC 4648 alphabet, lowercase, unpadded).
     static func decodeBlobName(_ filename: String) -> String? {
-        guard filename.hasSuffix(".blob") else { return nil }
+        guard filename.hasSuffix(".blob"), filename.count <= 4096 else { return nil }
         let encoded = filename.dropLast(5).uppercased()
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
         var bits = 0, value = 0
@@ -53,21 +53,21 @@ enum GrokBotUsageReader {
         return String(bytes: bytes, encoding: .utf8)
     }
 
-    static func parse(_ data: Data) -> ProviderUsage? {
+    static func parse(_ data: Data, now: Date = Date()) -> ProviderUsage? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = root["value"] as? [String: Any],
               (value["kind"] as? String) == "present",
               let reading = value["reading"] as? [String: Any],
               let usage = reading["usage"] as? [String: Any],
-              let percent = (usage["percentUsed"] as? NSNumber)?.doubleValue
+              let percent = SafeFile.finiteNumber(usage["percentUsed"]),
+              let readAtMs = SafeFile.finiteNumber(reading["readAtMs"]),
+              let readAt = SafeFile.validatedReadAt(Date(timeIntervalSince1970: readAtMs / 1000), now: now)
         else { return nil }
         // Grok Bot's cache can be days old, so a reset slightly in the past is
         // expected; only absurd values are dropped. A future read time is clamped.
         let resets = (usage["nextResetMs"] as? NSNumber)
             .map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
             .flatMap { $0.timeIntervalSince1970.isFinite && abs($0.timeIntervalSinceNow) < 366 * 86_400 ? $0 : nil }
-        let readAt = SafeFile.plausibleReadAt(
-            (reading["readAtMs"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })
         let plan = (usage["grokPlanLabel"] as? String).map { String($0.prefix(32)) }
         return ProviderUsage(
             provider: .grok, source: "Grok Bot", plan: plan,

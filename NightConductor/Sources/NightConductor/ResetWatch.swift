@@ -15,13 +15,14 @@ enum ResetWatch {
 
     /// Whether a newly read reset time should replace the remembered one.
     static func shouldStore(current: Date, previous: Date?, now: Date) -> Bool {
+        guard current.timeIntervalSince1970.isFinite, current >= now else { return false }
         guard let previous else { return true }
         return current.timeIntervalSince(previous) > 60 || previous <= now
     }
 
     /// "in 40m", "in 14h", "in 2d 3h", "now".
     static func countdown(to date: Date, now: Date) -> String {
-        let minutes = Int(date.timeIntervalSince(now) / 60)
+        let minutes = SafeNumber.int(date.timeIntervalSince(now) / 60, .towardZero)
         guard minutes > 0 else { return "now" }
         if minutes < 60 { return "in \(minutes)m" }
         let hours = minutes / 60

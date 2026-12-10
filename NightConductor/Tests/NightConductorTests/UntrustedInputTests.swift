@@ -45,12 +45,12 @@ final class UntrustedInputTests: XCTestCase {
             let at = now.addingTimeInterval(TimeInterval(-9 * 3600 + i * 5 * 60))
             let percent = i.isMultiple(of: 2) ? 0 : 1e-300
             log = log.appending(UsageSample(at: at, percent: percent, resetsAt: usage.weekly.resetsAt),
-                                for: .grok)
+                                for: .grok, now: now)
         }
         for i in 0...12 {
             let at = now.addingTimeInterval(TimeInterval(-3600 + i * 5 * 60))
             log = log.appending(UsageSample(at: at, percent: Double(i * 2), resetsAt: usage.weekly.resetsAt),
-                                for: .grok)
+                                for: .grok, now: now)
         }
         XCTAssertTrue(log.samples(for: .grok).allSatisfy { $0.percent == 0 || $0.percent >= 0.01 })
         assertRendersWithoutCrashing(usage: usage, samples: log.samples(for: .grok))
@@ -82,7 +82,7 @@ final class UntrustedInputTests: XCTestCase {
         let json = #"{"byProvider":{"claude":[\#(samples.joined(separator: ","))],"bogus":[]}}"#
         try Data(json.utf8).write(to: url)
 
-        let log = UsageSampleLog.load(from: url)
+        let log = UsageSampleLog.load(from: url, now: now)
         XCTAssertTrue(log.samples(for: .claude).allSatisfy { (0...100).contains($0.percent) })
         XCTAssertEqual(log.samples(for: .claude).count, 13)
         XCTAssertNil(log.byProvider["bogus"])
@@ -92,7 +92,7 @@ final class UntrustedInputTests: XCTestCase {
     }
 
     func testGrokCacheWithDenormalPercentReadsAsZero() throws {
-        let json = #"{"value":{"kind":"present","reading":{"usage":{"percentUsed":1e-300}}}}"#
+        let json = #"{"value":{"kind":"present","reading":{"usage":{"percentUsed":1e-300},"readAtMs":1794604970820}}}"#
         let usage = try XCTUnwrap(GrokBotUsageReader.parse(Data(json.utf8)))
         XCTAssertEqual(usage.weekly.utilization, 0)
     }

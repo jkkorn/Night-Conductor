@@ -145,25 +145,26 @@ final class BurnForecastTests: XCTestCase {
 
     func testSampleLogSkipsUnchangedUntilHeartbeat() {
         var log = UsageSampleLog()
-        log = log.appending(sample(0.5, 10), for: .claude)
-        log = log.appending(sample(0.4, 10), for: .claude)   // unchanged, 6 min later: skipped
+        log = log.appending(sample(0.5, 10), for: .claude, now: now)
+        log = log.appending(sample(0.4, 10), for: .claude, now: now)   // unchanged, 6 min later: skipped
         XCTAssertEqual(log.samples(for: .claude).count, 1)
-        log = log.appending(sample(0.1, 10), for: .claude)   // unchanged but 24 min later: heartbeat
-        log = log.appending(sample(0.05, 11), for: .claude)  // changed: kept
+        log = log.appending(sample(0.1, 10), for: .claude, now: now)   // unchanged but 24 min later: heartbeat
+        log = log.appending(sample(0.05, 11), for: .claude, now: now)  // changed: kept
         XCTAssertEqual(log.samples(for: .claude).count, 3)
     }
 
     func testSampleLogPrunesOldSamples() {
         var log = UsageSampleLog()
-        log = log.appending(sample(24 * 9, 5), for: .grok)
-        log = log.appending(sample(0, 6), for: .grok)
+        let older = sample(24 * 9, 5)
+        log = log.appending(older, for: .grok, now: older.at)
+        log = log.appending(sample(0, 6), for: .grok, now: now)
         XCTAssertEqual(log.samples(for: .grok).map(\.percent), [6])
     }
 
     func testSampleLogRoundTripsThroughDisk() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("samples-\(UUID()).json")
-        let log = UsageSampleLog().appending(sample(0, 12), for: .chatgpt)
+        let log = UsageSampleLog().appending(sample(0, 12), for: .chatgpt, now: now)
         try log.save(to: url)
-        XCTAssertEqual(UsageSampleLog.load(from: url).samples(for: .chatgpt).first?.percent, 12)
+        XCTAssertEqual(UsageSampleLog.load(from: url, now: now).samples(for: .chatgpt).first?.percent, 12)
     }
 }

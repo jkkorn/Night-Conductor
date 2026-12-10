@@ -53,7 +53,7 @@ struct CompactBudgetRow: View {
         .accessibilityLabel(usage.isResetSinceReading
             ? "\(usage.provider.displayName): week renewed, no reading yet"
             : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week"
-                + (Date().timeIntervalSince(usage.readAt) > UsageSummary.staleAfter ? ", old reading" : ""))
+                + (usage.isOld() ? ", old reading" : ""))
         .accessibilityHint("Shows details")
     }
 
@@ -69,7 +69,7 @@ struct UsedFigure: View {
     var font: Font = .title3
 
     var body: some View {
-        Text("\(Text("\(Int(percent.rounded()))%").font(font.monospacedDigit()).bold().fontDesign(.rounded)) \(Text("used").font(.callout).foregroundStyle(.secondary))")
+        Text("\(Text("\(SafeNumber.int(percent))%").font(font.monospacedDigit()).bold().fontDesign(.rounded)) \(Text("used").font(.callout).foregroundStyle(.secondary))")
             .contentTransition(.numericText(value: percent))
             .animation(Motion.fill, value: percent)
     }

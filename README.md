@@ -32,11 +32,28 @@ For each subscription it shows how much of the week you've used, when the week
 comes back, and whether you'll run out first. If you have free resets, it tells
 you what to do with them.
 
-It only reads. It never starts or resumes a session, never touches another
-app, and never redeems a reset for you. That part is always your call.
+It only reads. It never starts or resumes a session, clicks in another app,
+or redeems a reset for you. That part is always your call.
 
 It started as a tool that resumed my Conductor sessions at night. The limits
 changed, so the app did too.
+
+## Plan useful work around your allowances
+
+When one account is nearly used up and another has plenty of allowance that
+renews soon, Night Conductor suggests moving **suitable work** to the latter.
+For example: ChatGPT at 24% used and renewing in an hour, with Claude at 81%
+used, produces a suggestion to shift work to ChatGPT. It does not assume the
+models are interchangeable or start any work automatically.
+
+Optional **Working hours** in Settings let you choose your days and start/end
+times. A Friday 02:00 renewal can then have a practical Thursday-evening
+use-by time. The exact provider renewal stays visible. Working hours are
+explicit settings, not a claim that Night Conductor monitors your computer
+activity. Overnight shifts and daylight-saving changes are supported.
+
+Only current, usable readings drive advice. Missing readings and stale data
+are labelled; they never become a guessed 0% or an instruction to spend.
 
 ## What to do with a free reset
 
@@ -64,10 +81,13 @@ Where the resets come from:
 
 - **ChatGPT.** Read from your account through the official Codex app
   (`codex app-server`), each with its own expiry date.
-- **Claude.** Anthropic only shows free resets inside its own apps, so Night
-  Conductor can't see them. It says so plainly and links to your
-  [usage page](https://claude.ai/settings/usage), where you can check and
-  decide.
+- **Claude.** Optionally read the visible Usage page in the Claude desktop
+  app using macOS Accessibility. Enable **Read from the Claude app**, grant
+  Accessibility, then bring Claude → Settings → Usage to the front. No
+  screenshots, cookies, prompts or conversations are saved. Cached reset
+  inventories expire after 24 hours; unknown is different from zero. Without
+  the opt-in, the app links to your [usage page](https://claude.ai/settings/usage).
+  It never impersonates Claude Code to request the free-reset inventory.
 - **Grok.** Grok doesn't report free resets.
 
 ## Four looks
@@ -84,7 +104,7 @@ Pick one in Settings, under Look. Same data and same advice in each.
   <tr>
     <td align="center"><strong>Night Sky</strong><br>A night gradient and a 7-day timeline, each renewal drawn as a moon.</td>
     <td align="center"><strong>Ledger</strong><br>Native macOS. Follows Light and Dark.</td>
-    <td align="center"><strong>Dials</strong><br>Cream, a countdown ring per account, and a "Best move now" card.</td>
+    <td align="center"><strong>Dials</strong><br>Cream, a usage ring per account, and a "Best move now" card.</td>
     <td align="center"><strong>Agenda</strong><br>Monospace. The week's moments in time order.</td>
   </tr>
 </table>
@@ -124,8 +144,8 @@ brew install --cask --no-quarantine jkkorn/tap/night-conductor
 ```
 
 Then click the moon in your menu bar. The first time, allow Keychain access
-(click Always Allow) so it can read your Claude usage. That's the only
-permission it asks for.
+(click Always Allow) so it can read your Claude usage. Notifications are
+optional. Accessibility is only needed for the opt-in Claude Usage-page reader.
 
 Launch at login is on by default. Turn it off in Settings if you prefer.
 
@@ -155,8 +175,9 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
 
 ## Share your week
 
-The share button in Settings renders a card of your week you can drop straight
-into a post.
+The share button in Settings copies a card of your current readings and opens
+it in your image viewer. Every percentage says “used”; stale or renewed-window
+readings are excluded. You decide whether to save or post it.
 
 <p align="center">
   <img src="docs/stat-card.png" width="420" alt="My AI week share card: weekly usage across Claude, ChatGPT and Grok">
@@ -167,8 +188,17 @@ There's also a small [Raycast](https://raycast.com) extension in
 
 ## Good to know
 
-- It only reads. No Accessibility permission, no admin password, no keeping
-  your Mac awake. It never starts, resumes or changes anything in another app.
+- It only reads. No admin password or keeping your Mac awake. It never
+  starts, resumes or changes anything in another app.
+- The optional Accessibility reader examines only the focused, visible Claude
+  window while Claude is in front. It retains only usage-shaped lines long
+  enough to parse percentages, renewal/reset dates and reset names. Those
+  parsed values and the reading time stay on this Mac. Turning the reader
+  off discards its saved reading, including any read already in flight.
+- Clear history removes usage samples and remembered Claude page data.
+  New observations can be collected afterwards; disable the page reader to
+  stop collecting page data. The app does not collect browsing history or
+  screen recordings.
 - Your Claude OAuth token is read from the Keychain per request. It's never
   stored or logged.
 - ChatGPT is read by asking the official Codex program, which uses its own
@@ -183,9 +213,12 @@ There's also a small [Raycast](https://raycast.com) extension in
 ## FAQ
 
 **Why can't it see my Claude free resets?**
-Anthropic only shows them inside its own apps. Night Conductor could pretend to
-be Claude Code to read them. It doesn't. So it tells you to check, and links to
-the page where you can.
+Turn on **Read from the Claude app** in Settings, allow Accessibility, and
+bring Claude's **Settings → Usage** page to the front. The status in Night
+Conductor explains whether permission or the page is missing. Until it reads
+a complete reset inventory, the count is unknown. Turning it off forgets the
+page data. Public ad-hoc-signed builds may require re-granting Accessibility
+after updates.
 
 **Can it redeem a reset for me?**
 No. It tells you when, and you do it.

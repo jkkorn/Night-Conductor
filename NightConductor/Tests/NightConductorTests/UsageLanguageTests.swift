@@ -25,7 +25,7 @@ final class UsageLanguageTests: XCTestCase {
     }
 
     func testOnTrackSentenceMatchesClaudesPhrasing() {
-        let s = PaceStatus.of(usage(20), assessment()).sentence(usage: usage(20), assessment: assessment(), now: now)
+        let s = PaceStatus.of(usage(20), assessment(), now: now).sentence(usage: usage(20), assessment: assessment(), now: now)
         XCTAssertTrue(s.hasPrefix("On track."), s)
         XCTAssertTrue(s.contains("renewal with room to spare"), s)
     }
@@ -40,7 +40,7 @@ final class UsageLanguageTests: XCTestCase {
             (usage(70).normalized(now: reset.addingTimeInterval(60)), assessment()),
         ]
         for (u, a) in cases {
-            let s = PaceStatus.of(u, a).sentence(usage: u, assessment: a, now: now)
+            let s = PaceStatus.of(u, a, now: now).sentence(usage: u, assessment: a, now: now)
             XCTAssertFalse(s.isEmpty)
             for banned in ["left", "remaining", "\u{2014}", "\u{2013}"] {
                 XCTAssertFalse(s.localizedCaseInsensitiveContains(banned), "\(banned) in: \(s)")
@@ -74,7 +74,7 @@ final class UsageLanguageTests: XCTestCase {
 
     func testHotSentenceQuotesUsedAmount() {
         let a = assessment(hot: true, recent: 9, usual: 3)
-        let s = PaceStatus.of(usage(70), a).sentence(usage: usage(70), assessment: a, now: now)
+        let s = PaceStatus.of(usage(70), a, now: now).sentence(usage: usage(70), assessment: a, now: now)
         XCTAssertTrue(s.contains("9% used in the last hour"), s)
     }
 

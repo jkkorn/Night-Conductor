@@ -34,6 +34,9 @@ struct UsageAlert: Equatable {
     let body: String
     /// Once-per-window for run-out; per-provider (with cooldown) for hot.
     let dedupeKey: String
+    /// Stored run-out keys use integer hours. Different sources can round
+    /// the same renewal to opposite sides of an hour boundary.
+    var renewalHour: Int? = nil
 }
 
 /// Decides which budget alerts to raise and makes sure each one is said once.
@@ -44,9 +47,7 @@ enum UsageAlerts {
     static func candidates(usage: ProviderUsage, assessment: BurnAssessment,
                            settings: AlertSettings, now: Date) -> [UsageAlert] {
         // A reading from a window that already reset says nothing about now.
-        guard let resets = usage.weekly.resetsAt, resets > now,
-              // nor does one too old to say anything about today
-              now.timeIntervalSince(usage.readAt) <= UsageSummary.staleAfter else { return [] }
+        guard usage.canUseForPlanning(now: now), let resets = usage.weekly.resetsAt else { return [] }
         let name = usage.provider.displayName
         let used = SafeNumber.int(usage.weekly.utilization)
         var alerts: [UsageAlert] = []
@@ -64,13 +65,14 @@ enum UsageAlerts {
             ))
         }
 
-        if settings.runOut, let runOut = assessment.runsOutAt {
+        if settings.runOut, let runOut = usage.currentRunOut(assessment.runsOutAt, now: now) {
+            let renewalHour = SafeNumber.int(resets.timeIntervalSince1970 / 3600, .towardZero)
             alerts.append(UsageAlert(
                 provider: usage.provider, kind: .runOutBeforeReset,
                 title: "\(name): on track to run out before the week renews",
                 body: "At this pace you\u{2019}ll \(PaceStatus.runOutPhrase(runOut, resets: resets)). "
                     + "\(used)% used so far.",
-                dedupeKey: "runout.\(usage.provider.rawValue).\(SafeNumber.int(resets.timeIntervalSince1970 / 3600, .towardZero))"
+                dedupeKey: runOutKey(usage.provider, hour: renewalHour), renewalHour: renewalHour
             ))
         }
         return alerts
@@ -78,9 +80,16 @@ enum UsageAlerts {
 
     static func unsent(_ alerts: [UsageAlert], sent: [String: Date], now: Date) -> [UsageAlert] {
         alerts.filter { alert in
+            if let hour = alert.renewalHour {
+                return !(hour - 1...hour + 1).contains { sent[runOutKey(alert.provider, hour: $0)] != nil }
+            }
             guard let last = sent[alert.dedupeKey] else { return true }
             return alert.kind == .burningHot && now.timeIntervalSince(last) >= hotCooldown
         }
+    }
+
+    private static func runOutKey(_ provider: ProviderID, hour: Int) -> String {
+        "runout.\(provider.rawValue).\(hour)"
     }
 
     /// The sent log with these alerts recorded, pruned of entries older than a week.
@@ -102,6 +111,7 @@ enum UsageAlerts {
     }
 
     static func post(_ alert: UsageAlert) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let content = UNMutableNotificationContent()
         content.title = alert.title
         content.body = alert.body

@@ -21,8 +21,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>Night Conductor</string>
     <key>CFBundleDisplayName</key><string>Night Conductor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.2.0</string>
-    <key>CFBundleVersion</key><string>18</string>
+    <key>CFBundleShortVersionString</key><string>1.3.0</string>
+    <key>CFBundleVersion</key><string>19</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
@@ -52,7 +52,7 @@ iconutil -c icns -o "$APP_DIR/Contents/Resources/AppIcon.icns" "$ICONSET"
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
     | grep "Developer ID Application" | head -1 | awk '{print $2}' || true)}"
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
-    echo "▸ Signing (Developer ID: $IDENTITY, hardened runtime)…"
+    echo "▸ Signing (configured identity, hardened runtime)…"
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP_DIR"
 else
     echo "▸ Signing (ad-hoc + hardened runtime — no Developer ID cert found)…"

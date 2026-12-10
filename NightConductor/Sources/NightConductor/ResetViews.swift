@@ -26,9 +26,9 @@ struct WeekTimeline: View {
                 // Same moment as this account's renewal: one icon, badged,
                 // not the same app twice at the same time.
                 if let i = out.firstIndex(where: { $0.provider == r.usage.provider && abs($0.date.timeIntervalSince(d)) < 120 }) {
-                    out[i].isDeadline = !r.likelyUnused
+                    out[i].isDeadline = true
                 } else {
-                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, !r.likelyUnused))
+                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
                 }
             }
         }
@@ -70,12 +70,16 @@ struct WeekTimeline: View {
         .padding(4)
         .background(.white.opacity(0.04), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rows.flatMap { r -> [String] in
-            let name = r.usage.provider.displayName
-            return [r.usage.weekly.resetsAt.map { "\(name) renews \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" },
-                    ResetPlanner.deadline(of: r.advice).map { "Last moment to use \(name)'s free reset: \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" }]
-                .compactMap { $0 }
-        }.joined(separator: ". "))
+        .accessibilityLabel({
+            let visible = days.flatMap { events(on: $0) }
+            guard !visible.isEmpty else { return "No upcoming renewals or free reset deadlines this week" }
+            return visible.map { event in
+                let when = event.date.formatted(.dateTime.weekday(.wide).hour().minute())
+                return event.isDeadline
+                    ? "Last moment to use \(event.provider.displayName)'s free reset: \(when)"
+                    : "\(event.provider.displayName) renews \(when)"
+            }.joined(separator: ". ")
+        }())
     }
 }
 
@@ -149,17 +153,18 @@ extension PaceStatus {
         case .ahead: return "Ahead of pace"
         case .stale: return "Old reading"
         case .resetSinceReading: return "Reset since last reading"
-        case .close, .onPace, .unknown: return nil
+        case .unknown: return "Pace unknown"
+        case .close, .onPace: return nil
         }
     }
 }
 
 extension ResetWatch {
-    /// "14h", "2d", "40m": the countdown without "in".
+    /// "14h", "2d 3h", "40m": the countdown without "in".
     static func short(to date: Date?, now: Date = Date()) -> String {
         guard let date else { return "?" }
         let full = countdown(to: date, now: now)
         guard full != "now" else { return "now" }
-        return String(full.dropFirst(3).split(separator: " ").first ?? "")
+        return String(full.dropFirst(3))
     }
 }

@@ -79,40 +79,40 @@ enum BurnForecast {
     static let runOutWarningLead: TimeInterval = 24 * 3600
 
     static func evenPacePercent(usage: ProviderUsage, now: Date) -> Double? {
-        guard let start = usage.windowStart, usage.windowLength > 0 else { return nil }
-        return SafeFile.clampPercent(now.timeIntervalSince(start) / usage.windowLength * 100)
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart,
+              usage.windowLength > 0 else { return nil }
+        return SafeFile.clampPercent(usage.readAt.timeIntervalSince(start) / usage.windowLength * 100)
     }
 
     /// Percent per hour averaged over the whole window so far (sleep included),
     /// the honest "this week's pace".
     static func averageRate(usage: ProviderUsage, now: Date) -> Double? {
-        guard let start = usage.windowStart else { return nil }
-        let elapsed = now.timeIntervalSince(start)
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart else { return nil }
+        let elapsed = usage.readAt.timeIntervalSince(start)
         guard elapsed >= minElapsedForProjection else { return nil }
         return usage.weekly.utilization / (elapsed / hour)
     }
 
     static func projectedRunOut(usage: ProviderUsage, now: Date) -> Date? {
         let used = usage.weekly.utilization
-        guard used < 100, let resets = usage.weekly.resetsAt,
-              let rate = averageRate(usage: usage, now: now), rate > 0
+        guard used < 100, let rate = averageRate(usage: usage, now: now), rate > 0
         else { return nil }
-        let runOut = now.addingTimeInterval((100 - used) / rate * hour)
-        return runOut < resets ? runOut : nil
+        let runOut = usage.readAt.addingTimeInterval((100 - used) / rate * hour)
+        return usage.currentRunOut(runOut, now: now)
     }
 
     /// Percent burned over the last hour. Needs ~45 minutes of samples so a
     /// fresh launch doesn't read one tick as a rate. Resets don't count.
     static func recentRate(samples: [UsageSample], now: Date) -> Double? {
         let cutoff = now.addingTimeInterval(-recentLookback)
-        let sorted = samples.filter { $0.at <= now }.sorted { $0.at < $1.at }
-        guard let earliest = sorted.first(where: { $0.at >= cutoff.addingTimeInterval(-maxPairGap) }),
-              now.timeIntervalSince(earliest.at) >= minRecentSpan
-        else { return nil }
+        let sorted = samples.filter { $0.at >= cutoff && $0.at <= now }.sorted { $0.at < $1.at }
+        // Only elapsed time between measurements is observed. One sample
+        // after sleep says nothing about which hour the increase occurred in.
+        guard let first = sorted.first, let last = sorted.last else { return nil }
+        let span = last.at.timeIntervalSince(first.at)
+        guard span >= minRecentSpan else { return nil }
         let burned = zip(sorted, sorted.dropFirst())
-            .filter { $0.1.at > cutoff }
             .reduce(0.0) { $0 + positiveDelta($1.0, $1.1) }
-        let span = min(recentLookback, now.timeIntervalSince(earliest.at))
         return burned / (span / hour)
     }
 
@@ -146,7 +146,13 @@ enum BurnForecast {
 
     static func assess(usage: ProviderUsage, samples: [UsageSample], now: Date,
                        threshold: BurnThreshold = BurnSensitivity.balanced.threshold) -> BurnAssessment {
-        let recent = recentRate(samples: samples, now: now)
+        guard usage.canUseForPlanning(now: now) else { return .unknown }
+        let start = usage.windowStart ?? .distantPast
+        let currentSamples = samples.filter { sample in
+            guard sample.at >= start, sample.at <= usage.readAt else { return false }
+            return sameWindow(sample.resetsAt, usage.weekly.resetsAt)
+        }
+        let recent = recentRate(samples: currentSamples, now: now)
         let usual = usualActiveRate(samples: samples, now: now)
         return BurnAssessment(
             evenPacePercent: evenPacePercent(usage: usage, now: now),
@@ -164,7 +170,17 @@ enum BurnForecast {
     /// Usage gained between two consecutive samples. A drop is a reset, not
     /// negative burn; a long gap is unknown, not a spike.
     private static func positiveDelta(_ a: UsageSample, _ b: UsageSample) -> Double {
-        guard b.at.timeIntervalSince(a.at) <= maxPairGap else { return 0 }
+        let span = b.at.timeIntervalSince(a.at)
+        guard span > 0, span <= maxPairGap, (0...100).contains(a.percent),
+              (0...100).contains(b.percent), (a.resetsAt ?? .distantFuture) > b.at,
+              sameWindow(a.resetsAt, b.resetsAt) else { return 0 }
         return max(0, b.percent - a.percent)
+    }
+
+    private static func sameWindow(_ a: Date?, _ b: Date?) -> Bool {
+        // Older history may have no renewal. Compare the known timestamps
+        // with a minute of tolerance for page readings rounded to the minute.
+        guard let a, let b else { return true }
+        return abs(a.timeIntervalSince(b)) <= 60
     }
 }

@@ -80,6 +80,7 @@ struct MenuView: View {
         let rows = state.plannerRows
         return VStack(alignment: .leading, spacing: Design.l) {
             header
+            WorkPlanningPanel(style: .nightSky)
             if state.claudeReadingIsStale { signInNotice }
             if state.nothingToRead {
                 NothingToReadView().glassCard()
@@ -289,6 +290,7 @@ struct SettingsPane: View {
     @AppStorage(AlertSettings.resetLapseKey) private var alertResetLapse = true
     @AppStorage(AlertSettings.sensitivityKey) private var alertSensitivity = BurnSensitivity.balanced.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginItemError: String?
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Look").font(.caption).bold()
@@ -296,9 +298,12 @@ struct SettingsPane: View {
             Divider()
             ClaudePageSetting()
             Divider()
-            Toggle("Show Claude usage in menu bar", isOn: $menuBarUsage)
+            Toggle("Show usage in menu bar", isOn: $menuBarUsage)
                 .font(.caption)
                 .toggleStyle(.checkbox)
+            Divider()
+            Text("Working hours").font(.caption).bold()
+            WorkingHoursSettings()
             Divider()
             Text("Alerts").font(.caption).bold()
             Toggle("Tell me when I'm burning faster than usual", isOn: $alertBurnHot)
@@ -332,6 +337,7 @@ struct SettingsPane: View {
                 .toggleStyle(.checkbox)
                 .onChange(of: launchAtLogin) { _, enabled in
                     do {
+                        loginItemError = nil
                         if enabled {
                             try SMAppService.mainApp.register()
                         } else {
@@ -339,8 +345,13 @@ struct SettingsPane: View {
                         }
                     } catch {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
+                        loginItemError = "Couldn’t change Launch at login. Check Login Items in System Settings."
                     }
                 }
+            if let loginItemError {
+                Text(loginItemError).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider().opacity(0.4)
             HStack {
                 if !state.isScreenshot {  // the offscreen render has no bundle version
@@ -367,6 +378,9 @@ struct SettingsPane: View {
                     Spacer()
                     Link("Download", destination: url).controlSize(.small)
                 }
+            } else if checkedUpToDate && state.updateCheckFailed {
+                Text("Couldn't check for updates. Try again.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if checkedUpToDate {
                 Text("You're on the latest version.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -382,14 +396,20 @@ struct SettingsPane: View {
 /// The opt-in for reading Claude's free resets off its Usage page, with the
 /// privacy terms in plain words right under the switch.
 struct ClaudePageSetting: View {
+    @EnvironmentObject var state: AppState
     @AppStorage(ClaudeUsagePage.enabledKey) private var enabled = false
     @State private var trusted = ClaudeUsagePage.isTrusted
     @State private var status = ClaudeUsagePage.lastStatus
 
     private var statusText: String {
-        guard status == .read, let page = ClaudeUsagePage.stored(now: Date()) else { return status.sentence }
-        return "Read from Claude's Usage page at \(page.readAt.formatted(date: .abbreviated, time: .shortened)): "
-            + "\(page.resets.count) free reset\(page.resets.count == 1 ? "" : "s")."
+        Self.statusText(status: status, page: ClaudeUsagePage.stored(now: Date()))
+    }
+
+    static func statusText(status: ClaudeUsagePage.Status, page: ClaudeUsagePage.Stored?) -> String {
+        guard status == .read, let page else { return status.sentence }
+        let prefix = "Read from Claude's Usage page at \(page.readAt.formatted(date: .abbreviated, time: .shortened)): "
+        guard page.inventoryIsFresh else { return prefix + "free reset inventory is unknown." }
+        return prefix + "\(page.resets.count) free reset\(page.resets.count == 1 ? "" : "s")."
     }
 
     var body: some View {
@@ -399,8 +419,10 @@ struct ClaudePageSetting: View {
                 .onChange(of: enabled) { _, on in
                     if on && !ClaudeUsagePage.isTrusted { ClaudeUsagePage.requestAccess() }
                     if !on { ClaudeUsagePage.forget() }
+                    state.claudePageReadingChanged()
+                    refreshStatus()
                 }
-            Text("Uses macOS Accessibility to read only the Claude app, only lines that look like usage (\"Weekly reset\", \"Expires Dec 10\"), only while you have its Usage page open. Everything else is ignored on the spot. Nothing is stored except reset names and dates, and nothing leaves your Mac. Turning this off forgets them.")
+            Text("Uses macOS Accessibility to read usage-shaped text in Claude’s focused window. Bring Claude’s Usage page to the front. Stores parsed reset names and dates, weekly percentage, renewal time, and read time on this Mac. The parsed page data isn’t sent over the network. Turning this off forgets the saved reading.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if enabled {
@@ -415,6 +437,7 @@ struct ClaudePageSetting: View {
             }
         }
         .onAppear(perform: refreshStatus)
+        .onReceive(state.$claudePageStatus) { _ in refreshStatus() }
         // macOS announces Accessibility trust changes; no polling needed.
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))) { _ in
             // The trust flag updates a moment after the notification.

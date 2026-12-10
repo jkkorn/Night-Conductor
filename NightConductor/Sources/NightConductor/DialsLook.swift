@@ -20,6 +20,7 @@ struct DialsLook: View {
         VStack(alignment: .leading, spacing: Design.l) {
             Text("NIGHT CONDUCTOR")
                 .font(.system(.footnote, design: .rounded)).fontWeight(.heavy).tracking(0.6)
+            WorkPlanningPanel(style: .dials)
             if state.claudeReadingIsStale { signInCard }
             HStack(alignment: .top, spacing: Design.s) {
                 ForEach(rows) { Dial(row: $0).frame(maxWidth: .infinity) }
@@ -27,14 +28,27 @@ struct DialsLook: View {
             if state.nothingToRead {
                 NothingToReadView().padding(Design.m)
                     .background(Self.sand, in: .rect(cornerRadius: 14))
-            } else {
+            } else if state.workRecommendation == nil {
                 summaryCard(DialsCard.of(rows: rows, bestMove: state.bestMove))
             }
-            if let claude = rows.first(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
-                VStack(alignment: .leading, spacing: Design.xs) {
-                    let name = Text("Claude free resets:").bold().foregroundStyle(Self.terracotta)
-                    Text("\(name) \(FreeResetLine.text(claude))")
-                    Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+            let resetRows = rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+            if !resetRows.isEmpty {
+                VStack(alignment: .leading, spacing: Design.m) {
+                    ForEach(resetRows) { row in
+                        VStack(alignment: .leading, spacing: Design.xs) {
+                            let label = row.usage.freeResetsAvailable > 0
+                                ? "\(row.usage.provider.displayName): \(UsageWording.freeResets(row.usage.freeResetsAvailable))."
+                                : "\(row.usage.provider.displayName) free resets:"
+                            Text(label).bold().foregroundStyle(Self.terracotta)
+                            if state.workRecommendation != nil || state.bestMove?.id != row.id {
+                                Text(FreeResetLine.text(row))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
+                                Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+                            }
+                        }
+                    }
                 }
                 .font(.callout)
                 .padding(Design.m)
@@ -105,7 +119,7 @@ struct DialsCard: Equatable {
             let sentence = worst.status.sentence(usage: worst.row.usage, assessment: worst.row.assessment, now: now)
             return DialsCard(title: "HEADS UP", sentence: "\(worst.row.usage.provider.displayName): \(sentence)")
         }
-        // Old or missing readings: say so rather than "all good".
+        // Old readings and unknown pace cannot support an "all good" verdict.
         if ranked.contains(where: { $0.status.isInformational }) {
             return DialsCard(title: "HEADS UP", sentence: UsageSummary.headline(rows.map { ($0.usage, $0.assessment) }, now: now))
         }
@@ -119,7 +133,7 @@ enum DialsAccessibility {
         let used = row.usage.isResetSinceReading ? "no reading" : UsageWording.used(row.usage.weekly.utilization)
         let reset = row.usage.weekly.resetsAt.map { "resets \(ResetWatch.countdown(to: $0, now: now))" }
             ?? "renewal time unknown"
-        let note = row.status.shortNote.map { ". \($0)" } ?? ""
+        let note = PaceStatus.of(row.usage, row.assessment, now: now).shortNote.map { ". \($0)" } ?? ""
         return "\(row.usage.provider.displayName): \(used), \(reset)\(note)"
     }
 }

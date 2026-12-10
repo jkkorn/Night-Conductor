@@ -26,18 +26,20 @@ enum PaceStatus: Equatable {
     static let aheadMargin = 10.0
 
     static func of(_ usage: ProviderUsage, _ a: BurnAssessment, now: Date = Date()) -> PaceStatus {
-        if usage.isResetSinceReading { return .resetSinceReading }
+        if usage.isResetSinceReading || (usage.weekly.resetsAt.map { $0 <= now } ?? false) { return .resetSinceReading }
         // An old reading can't support a forecast; say it's old instead.
-        if now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter || usage.cannotRefresh { return .stale(usage.readAt) }
+        if usage.isOld(now: now) { return .stale(usage.readAt) }
         // Spent: forecasts and "ease off" are moot until the reset.
         if usage.weekly.utilization >= 100 { return .atLimit }
-        if a.isBurningHot { return .burningHot }
-        if let runOut = a.runsOutAt { return .runsOut(runOut) }
+        if a.isBurningHot, now.timeIntervalSince(usage.readAt) <= 3600 { return .burningHot }
+        if let runOut = usage.currentRunOut(a.runsOutAt, now: now) { return .runsOut(runOut) }
+        // A forecast that elapsed while the Mac slept needs a new reading.
+        if a.runsOutAt != nil { return .unknown }
         guard let even = a.evenPacePercent else { return .unknown }
         // A few hours into a week, "ahead of pace" is noise: 5% against a
         // nearly empty clock. Judge pace only once there's half a day of it.
-        if let start = usage.windowStart, now.timeIntervalSince(start) < BurnForecast.minElapsedForProjection {
-            return .onPace
+        if let start = usage.windowStart, usage.readAt.timeIntervalSince(start) < BurnForecast.minElapsedForProjection {
+            return .unknown
         }
         let used = usage.weekly.utilization
         if used > even + aheadMargin { return .ahead }
@@ -85,7 +87,7 @@ enum PaceStatus: Equatable {
         case .resetSinceReading:
             return "Your week renewed since \(usage.source) last checked. Open \(usage.source) to update it."
         case .unknown:
-            return "Learning your pace. Check back in a few hours."
+            return "Not enough information to estimate pace yet."
         }
     }
 
@@ -193,14 +195,15 @@ struct BudgetsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Your usage").font(.headline)
-            UsageSummaryBanner(rows: rows)
-                .revealOnAppear(index: 0)
+            if state.workRecommendation == nil {
+                UsageSummaryBanner(rows: rows)
+                    .revealOnAppear(index: 0)
+            }
             ForEach(Array(rows.enumerated()), id: \.element.usage.provider) { index, row in
                 let status = PaceStatus.of(row.usage, row.assessment)
                 // Old readings stay one line (the summary already says "out of
                 // date"); only real warnings open up, to keep the popover short.
                 let needsAttention = UsageSummary.urgency(status) >= 2
-                    || UsageSummary.suggestsFreeReset(row.usage)
                 if needsAttention || opened.contains(row.usage.provider) {
                     ProviderBudgetRow(usage: row.usage, assessment: row.assessment,
                                       extras: row.usage.provider == .claude ? claudeExtras : [],
@@ -238,7 +241,7 @@ extension PaceStatus {
     /// Not a warning, but worth reading in full (old or reset readings).
     var isInformational: Bool {
         switch self {
-        case .stale, .resetSinceReading: return true
+        case .stale, .resetSinceReading, .unknown: return true
         default: return false
         }
     }
@@ -297,7 +300,8 @@ struct ProviderBudgetRow: View {
                          isUnknown: usage.isResetSinceReading)
                 ForEach(extras, id: \.0) { name, window in
                     LimitRow(title: name, window: window, tint: ProviderBrand.accent(usage.provider), height: 4,
-                             showsReset: UsageSummary.showsOwnReset(window.resetsAt, weekly: usage.weekly.resetsAt))
+                             showsReset: UsageSummary.showsOwnReset(window.resetsAt, weekly: usage.weekly.resetsAt),
+                             isUnknown: window.resetsAt.map { $0 <= now } ?? false)
                 }
             }
             .opacity(isStale ? 0.55 : 1)
@@ -305,9 +309,7 @@ struct ProviderBudgetRow: View {
             // Free resets live in the Resets card, said once and honestly.
         }
         .glassCard(tint: status.warningTint)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilitySummary)
-        .accessibilityAction(named: "Hide details") { onCollapse?() }
+        .modifier(BudgetCardAccessibility(summary: accessibilitySummary, onCollapse: onCollapse))
     }
 
     /// Where the number came from, for readings taken from another app's cache.
@@ -323,6 +325,23 @@ struct ProviderBudgetRow: View {
             text += " Renews \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))."
         }
         return text
+    }
+}
+
+private struct BudgetCardAccessibility: ViewModifier {
+    let summary: String
+    let onCollapse: (() -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onCollapse {
+            content.accessibilityElement(children: .combine)
+                .accessibilityLabel(summary)
+                .accessibilityAction(named: "Hide details") { onCollapse() }
+        } else {
+            content.accessibilityElement(children: .combine)
+                .accessibilityLabel(summary)
+        }
     }
 }
 

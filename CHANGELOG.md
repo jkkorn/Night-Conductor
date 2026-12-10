@@ -2,7 +2,26 @@
 
 All notable changes to Night Conductor. Dates are when the release was cut.
 
-## 1.2.0 (unreleased)
+## 1.3.0 (unreleased)
+
+- Recommend shifting suitable work to an account whose unused weekly allowance
+  renews soon, while preserving a more constrained account. The menu bar follows
+  the recommendation; all four looks show the same advice.
+- Optional working days/hours set practical use-by times and schedule-aware pace
+  forecasts. Exact provider renewal and grant-expiry dates remain visible.
+- Read Claude's visible Usage page only with opt-in Accessibility permission.
+  Keep parsed usage/reset values locally, expire reset inventories after a day,
+  distinguish unknown from confirmed zero, and discard pending reads on opt-out.
+- Guard forecasts and alerts against old, signed-out, future-dated or renewed
+  readings; avoid false burn spikes after sleep and repeated warning delivery.
+- Bound reader output and child lifetimes, validate JSON numbers and timestamps,
+  and recover from clock corrections without stranding account updates.
+- Clear history also clears derived forecasts. Share cards exclude stale readings
+  and explicitly label percentages as used.
+- Correct unknown-state wording, accessibility labels, update-check failures,
+  and reset visibility across looks. Screenshot renders never change preferences.
+
+## 1.2.0
 
 Night Conductor is now a reset planner. It reads your weekly usage and your
 free resets, and tells you what to do with them. It no longer resumes anything.

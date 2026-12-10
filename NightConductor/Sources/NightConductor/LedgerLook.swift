@@ -42,6 +42,8 @@ struct LedgerLook: View {
             }
             .padding(.bottom, Design.m)
 
+            WorkPlanningPanel(style: .ledger)
+                .padding(.bottom, state.workRecommendation == nil && state.workSchedule == nil ? 0 : Design.m)
             if state.claudeReadingIsStale { signInNotice.padding(.bottom, Design.m) }
 
             if !rows.isEmpty {
@@ -95,7 +97,9 @@ struct LedgerLook: View {
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable > 0 ? "\(row.usage.freeResetsAvailable) available" : (row.usage.provider == .claude ? "unknown" : "none"))")
+                        Text(row.usage.freeResetsAvailable > 0
+                             ? "\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable) available"
+                             : "\(row.usage.provider.displayName) free resets")
                             .font(.callout)
                         Text(FreeResetLine.text(row))
                             .font(.caption)
@@ -125,7 +129,7 @@ struct LedgerLook: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(row.usage.isResetSinceReading ? "?" : "\(Int(row.usage.weekly.utilization.rounded()))%")
+                Text(row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%")
                     .font(.callout.monospacedDigit()).bold()
                     .frame(width: usedWidth, alignment: .leading)
                 Group {
@@ -145,7 +149,7 @@ struct LedgerLook: View {
                 Capsule().fill(Color.primary.opacity(0.1))
                     .overlay(alignment: .leading) {
                         Capsule().fill(warn ?? (row.usage.isOld() ? Color.secondary : .accentColor))
-                            .frame(width: geo.size.width * min(row.usage.weekly.utilization, 100) / 100)
+                            .frame(width: row.usage.isResetSinceReading ? 0 : geo.size.width * min(max(row.usage.weekly.utilization, 0), 100) / 100)
                     }
             }
             .frame(height: 3)
@@ -157,7 +161,8 @@ struct LedgerLook: View {
                 HStack {
                     Text(scoped.modelName).font(.caption).padding(.leading, Design.l)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(Int(scoped.window.utilization.rounded()))%")
+                    Text(scoped.window.resetsAt.map { $0 <= Date() } == true
+                         ? "?" : "\(SafeNumber.int(scoped.window.utilization))%")
                         .font(.caption.monospacedDigit()).frame(width: usedWidth, alignment: .leading)
                     Text(UsageSummary.showsOwnReset(scoped.window.resetsAt, weekly: row.usage.weekly.resetsAt)
                          ? (scoped.window.resetsAt?.formatted(.dateTime.weekday(.abbreviated).hour().minute()) ?? "")

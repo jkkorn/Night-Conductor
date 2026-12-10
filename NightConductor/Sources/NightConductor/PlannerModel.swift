@@ -86,7 +86,7 @@ extension AppState {
         case .atLimit: return 4
         case .spendThenRedeem: return 3
         case .coverShortfall: return 2
-        case .keep, .none: return 0
+        case .keep, .none, .readingUnavailable: return 0
         }
     }
 }
@@ -101,7 +101,10 @@ enum FreeResetLine {
             if !ClaudeUsagePage.isTrusted {
                 return "One step left: in Night Conductor's Settings, click \u{201C}Allow Accessibility\u{201D}."
             }
-            return "Open Claude's Settings, then Usage, once. Night Conductor reads your free resets from that page."
+            if let page = ClaudeUsagePage.stored(now: now), page.inventoryIsFresh {
+                return "No free resets on Claude's Usage page at \(page.readAt.formatted(date: .omitted, time: .shortened))."
+            }
+            return "Bring Claude's Settings → Usage to the front to read your free resets."
         }
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)

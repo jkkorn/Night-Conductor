@@ -45,7 +45,8 @@ struct ProviderUsage: Equatable, Identifiable, Sendable {
     var cannotRefresh = false
     /// Old enough (or unrefreshable) that it shouldn't be presented as now.
     func isOld(now: Date = Date()) -> Bool {
-        cannotRefresh || now.timeIntervalSince(readAt) > 24 * 3600
+        cannotRefresh || !readAt.timeIntervalSince1970.isFinite
+            || readAt.timeIntervalSince(now) > 60 || now.timeIntervalSince(readAt) > 24 * 3600
     }
     /// Free resets the account has been granted and not yet used, each with
     /// its expiry when the source reports one. Shown and planned around,
@@ -60,15 +61,21 @@ struct ProviderUsage: Equatable, Identifiable, Sendable {
     }
 
     /// Local caches (Codex, Grok Bot) only update when you use that app, so a
-    /// reading can be from a window that has since reset. Show it as fresh-
-    /// window 0% rather than a stale "80% used" that's no longer true.
+    /// reading can be from a window that has since renewed. Its usage is
+    /// unknown until a new reading arrives; never present that as 0% used.
     func normalized(now: Date) -> ProviderUsage {
-        guard let resets = weekly.resetsAt, resets <= now else { return self }
+        let available = freeResets.filter { $0.expiresAt.map { $0 > now } ?? true }
+        guard let resets = weekly.resetsAt, resets <= now else {
+            var copy = self
+            copy.freeResets = available
+            return copy
+        }
         var copy = ProviderUsage(provider: provider, source: source, plan: plan,
                                  weekly: UsageWindow(utilization: 0, resetsAt: nil),
                                  windowLength: windowLength, readAt: readAt)
         copy.isResetSinceReading = true
-        copy.freeResets = freeResets
+        copy.cannotRefresh = cannotRefresh
+        copy.freeResets = available
         return copy
     }
 

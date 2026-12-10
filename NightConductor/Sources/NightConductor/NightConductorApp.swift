@@ -44,8 +44,12 @@ enum Main {
         }
         if args.contains("--claude-page") {
             // Proof of the opt-in reader: prints only what it would keep.
-            UserDefaults.standard.set(true, forKey: ClaudeUsagePage.enabledKey)
-            defer { UserDefaults.standard.removeObject(forKey: ClaudeUsagePage.enabledKey) }
+            let defaults = UserDefaults.standard
+            let previousArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            var arguments = previousArguments
+            arguments[ClaudeUsagePage.enabledKey] = true
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            defer { defaults.setVolatileDomain(previousArguments, forName: UserDefaults.argumentDomain) }
             guard let lines = ClaudeUsagePage.readLines() else {
                 print("Not readable: needs Accessibility and the Claude app running"); return
             }
@@ -110,12 +114,15 @@ struct MenuBarLabel: View {
             // Uses the corrected readings (never a number from before a reset).
             let rows = state.providers.map { ($0, state.assessments[$0.provider] ?? .unknown) }
             let urgent = UsageSummary.mostUrgent(rows)
-            let shown = urgent ?? claude
+            let recommendation = state.workRecommendation
+            let suggested = recommendation.flatMap { advice in state.providers.first { $0.provider == advice.provider } }
+            let shown = suggested ?? urgent ?? claude
             let reading = MenuBarReading.of(shown, signInExpired: state.claudeReadingIsStale)
-            let warning = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint != nil } ?? false
+            let warning = PaceStatus.of(shown, state.assessments[shown.provider] ?? .unknown).warningTint != nil
+            let help = recommendation.map { "\($0.headline). \($0.detail)" } ?? reading.help
             HStack(spacing: 4) {
                 // The menu bar ignores frames, so the icon is resized as an image.
-                if let urgent, let icon = MenuBarRing.icon(urgent.provider) {
+                if shown.provider != .claude, let icon = MenuBarRing.icon(shown.provider) {
                     Image(nsImage: icon)
                 }
                 // A menu bar label only draws images and text, so the ring is
@@ -124,9 +131,9 @@ struct MenuBarLabel: View {
                 Text(reading.text)
                     .monospacedDigit()
             }
-            .help(reading.help)
+            .help(help)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(reading.help)
+            .accessibilityLabel(help)
         } else {
             Image(systemName: "moon.stars.fill")
         }

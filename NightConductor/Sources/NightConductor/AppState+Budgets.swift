@@ -8,30 +8,68 @@ extension AppState {
     static let localProviderInterval: TimeInterval = 60
 
     func refreshBudgets(now: Date = Date()) async {
-        guard !isScreenshot else { return }
+        guard !isScreenshot, !budgetsRefreshInProgress else { return }
+        budgetsRefreshInProgress = true
+        defer { budgetsRefreshInProgress = false }
+        let generation = historyGeneration
+        var now = now
         if now.timeIntervalSince(lastLocalProviderRead ?? .distantPast) >= Self.localProviderInterval {
             lastLocalProviderRead = now
-            let (local, others, pageLines) = await Task.detached(priority: .utility) {
+            let (local, others) = await Task.detached(priority: .utility) {
                 // The account first: it counts cloud runs (Conductor Build,
                 // Codex web) that never touch this Mac's Codex logs.
                 ([CodexAccountReader.cachedRead() ?? CodexUsageReader.read(),
                   GrokBotUsageReader.read()].compactMap { $0 },
-                 InstalledAITools.detectWithoutUsage(),
-                 // Opt-in: Claude's free resets from its own Usage page.
-                 ClaudeUsagePage.readLines())
+                 InstalledAITools.detectWithoutUsage())
             }.value
+            // A privacy change while the read was pending invalidates its
+            // result. It must not restore data the user just asked to forget.
+            guard generation == historyGeneration else { return }
+            now = Date()
             cachedLocalProviders = local
             otherAITools = others
-            if let pageLines {
-                if let reading = ClaudeUsagePage.parse(pageLines, now: now) {
-                    ClaudeUsagePage.store(reading, readAt: now)
-                    ClaudeUsagePage.record(.read)
-                } else {
-                    ClaudeUsagePage.record(.pageNotOpen)
-                }
-            }
         }
+        rebuildBudgets(now: now)
+        hasReadOnce = true
+    }
 
+    /// Read only the opt-in visible Claude window. Never waits for Codex or
+    /// the usage endpoint; never overlaps another Accessibility traversal.
+    func refreshClaudePage() async {
+        guard !isScreenshot, ClaudeUsagePage.isEnabled, !pageReadInProgress else { return }
+        guard ClaudeUsagePage.isTrusted else {
+            ClaudeUsagePage.record(.notAllowed)
+            claudePageStatus = .notAllowed
+            return
+        }
+        guard ClaudeUsagePage.isClaudeInFront else {
+            // Permission may have just been granted while Settings is front.
+            // Preserve a successful read, but never keep claiming it is denied.
+            if ClaudeUsagePage.lastStatus != .read {
+                ClaudeUsagePage.record(.pageNotOpen)
+                claudePageStatus = .pageNotOpen
+            }
+            return
+        }
+        pageReadInProgress = true
+        defer { pageReadInProgress = false }
+        let generation = historyGeneration
+        let previousStatus = ClaudeUsagePage.lastStatus
+        let lines = await Task.detached(priority: .utility) { ClaudeUsagePage.readLines(attempts: 1) }.value
+        guard generation == historyGeneration, ClaudeUsagePage.isEnabled else { return }
+        let now = Date()
+        if let lines, let reading = ClaudeUsagePage.parse(lines, now: now) {
+            ClaudeUsagePage.store(reading, readAt: now)
+            ClaudeUsagePage.record(.read)
+            rebuildBudgets(now: now)
+        } else {
+            if lines != nil { ClaudeUsagePage.record(.pageNotOpen) }
+            if previousStatus != ClaudeUsagePage.lastStatus { objectWillChange.send() }
+        }
+        claudePageStatus = ClaudeUsagePage.lastStatus
+    }
+
+    private func rebuildBudgets(now: Date) {
         var claudeRows = usage.map { [ProviderUsage.claude(from: $0)] } ?? []
         if ClaudeUsagePage.isEnabled, let page = ClaudeUsagePage.stored(now: now) {
             // The Usage page is newer than our own reading (e.g. an expired
@@ -56,10 +94,15 @@ extension AppState {
             claudeRows = [none]
         }
         let raw = claudeRows + cachedLocalProviders
+        if let cutoff = historyClearedAt, cutoff > now.addingTimeInterval(60) {
+            historyClearedAt = now
+            UserDefaults.standard.set(now, forKey: LocalHistory.cutoffKey)
+        }
         var log = sampleLog
-        for reading in raw where !reading.isResetSinceReading && (reading.weekly.resetsAt ?? .distantFuture) > now {
+        for reading in raw where reading.canUseForPlanning(now: now)
+            && reading.readAt > (historyClearedAt ?? .distantPast) {
             log = log.appending(UsageSample(at: reading.readAt, percent: reading.weekly.utilization,
-                                            resetsAt: reading.weekly.resetsAt), for: reading.provider)
+                                            resetsAt: reading.weekly.resetsAt), for: reading.provider, now: now)
         }
         if log != sampleLog {
             sampleLog = log
@@ -71,12 +114,13 @@ extension AppState {
         let threshold = settings.sensitivity.threshold
         providers = raw.map { $0.normalized(now: now) }
         assessments = Dictionary(uniqueKeysWithValues: providers.map {
-            ($0.provider, BurnForecast.assess(usage: $0, samples: log.samples(for: $0.provider),
-                                              now: now, threshold: threshold))
+            let base = BurnForecast.assess(usage: $0, samples: log.samples(for: $0.provider),
+                                           now: now, threshold: threshold)
+            return ($0.provider, WorkingPace.assess(usage: $0, base: base, schedule: workSchedule,
+                                                   now: now, calendar: .current))
         })
         raiseAlerts(settings: settings, now: now)
         if settings.resetLapse { remindBeforeLapse(now: now) }
-        hasReadOnce = true
     }
 
     /// The day before a free reset would be wasted, say so once.
@@ -102,7 +146,7 @@ extension AppState {
     /// (a cached Grok or Codex value is never "news").
     private func noticeResets(_ readings: [ProviderUsage], notify: Bool, now: Date) {
         let defaults = UserDefaults.standard
-        for reading in readings where now.timeIntervalSince(reading.readAt) < 3600 {
+        for reading in readings where reading.canUseForPlanning(now: now) && now.timeIntervalSince(reading.readAt) < 3600 {
             guard let current = reading.weekly.resetsAt else { continue }
             let key = "lastResetsAt.\(reading.provider.rawValue)"
             let previous = defaults.object(forKey: key) as? Date
@@ -138,9 +182,42 @@ extension AppState {
 
 extension AppState {
     /// Wipe what the app remembers about past nights, on disk and in memory.
-    func clearLocalHistory() {
-        LocalHistory.clearAll()
+    func clearLocalHistory(defaults: UserDefaults = .standard,
+                           samplesURL: URL = UsageSampleLog.defaultURL,
+                           now: Date = Date()) {
+        historyGeneration += 1
+        historyClearedAt = now
+        LocalHistory.clearAll(defaults: defaults, samplesURL: samplesURL)
+        defaults.set(now, forKey: LocalHistory.cutoffKey)
         sampleLog = UsageSampleLog()
+        activity = []
+        removeClaudePageReading()
+        assessments = [:]
         objectWillChange.send()
+    }
+
+    /// Opt-out takes effect in the current UI as well as on disk; an old
+    /// in-flight Accessibility read cannot put the forgotten data back.
+    func claudePageReadingChanged() {
+        historyGeneration += 1
+        lastLocalProviderRead = nil
+        if !ClaudeUsagePage.isEnabled {
+            ClaudeUsagePage.forget()
+            removeClaudePageReading()
+        }
+        Task {
+            await refreshClaudePage()
+            await refreshBudgets()
+        }
+    }
+
+    private func removeClaudePageReading() {
+        providers.removeAll { $0.provider == .claude }
+        if let usage {
+            var fallback = ProviderUsage.claude(from: usage).normalized(now: Date())
+            fallback.cannotRefresh = signInExpired
+            providers.insert(fallback, at: 0)
+        }
+        assessments[.claude] = .unknown
     }
 }

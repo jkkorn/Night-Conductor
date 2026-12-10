@@ -14,17 +14,39 @@ export default function Command() {
       .finally(() => setLoading(false));
   }, []);
 
-  const title = usage ? `${Math.round(usage.fiveHour)}%` : undefined;
+  const title =
+    usage?.fiveHour !== null && usage?.fiveHour !== undefined
+      ? `${Math.round(usage.fiveHour)}%`
+      : undefined;
 
   return (
-    <MenuBarExtra icon={Icon.Moon} title={title} isLoading={loading} tooltip="Night Conductor">
+    <MenuBarExtra
+      icon={Icon.Moon}
+      title={title}
+      isLoading={loading}
+      tooltip="Night Conductor"
+    >
       <MenuBarExtra.Section title="Claude usage">
-        <MenuBarExtra.Item title="5-hour window" subtitle={usage ? `${Math.round(usage.fiveHour)}%` : "—"} />
-        <MenuBarExtra.Item title="Weekly budget" subtitle={usage ? `${Math.round(usage.weekly)}%` : "—"} />
+        <MenuBarExtra.Item
+          title="5-hour window"
+          subtitle={
+            usage?.fiveHour !== null && usage?.fiveHour !== undefined
+              ? `${Math.round(usage.fiveHour)}%`
+              : "—"
+          }
+        />
+        <MenuBarExtra.Item
+          title="Weekly budget"
+          subtitle={usage ? `${Math.round(usage.weekly)}%` : "—"}
+        />
       </MenuBarExtra.Section>
       {error && (
         <MenuBarExtra.Section>
-          <MenuBarExtra.Item title="Couldn't read usage" subtitle={error} icon={Icon.Warning} />
+          <MenuBarExtra.Item
+            title="Couldn't read usage"
+            subtitle={error}
+            icon={Icon.Warning}
+          />
         </MenuBarExtra.Section>
       )}
     </MenuBarExtra>

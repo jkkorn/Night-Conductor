@@ -75,3 +75,29 @@ final class LookCopyTests: XCTestCase {
         XCTAssertTrue(card.sentence.contains("out of date"), card.sentence)
     }
 }
+
+final class UnknownPaceCopyTests: XCTestCase {
+    func testUnknownPaceIsNotReportedAsOnTrack() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = ProviderUsage(provider: .grok, source: "Grok Bot", plan: nil,
+                                  weekly: UsageWindow(utilization: 40, resetsAt: nil), readAt: now)
+        let row = PlannerRow(usage: usage, assessment: .unknown, advice: .none)
+        XCTAssertEqual(UsageSummary.headline([(usage, .unknown)], now: now), "Grok’s pace isn’t known yet.")
+        let card = DialsCard.of(rows: [row], bestMove: nil, now: now)
+        XCTAssertNotEqual(card.title, "ALL GOOD")
+        XCTAssertTrue(card.sentence.contains("isn’t known yet"))
+    }
+
+    func testUnknownAndKnownPaceAreReportedSeparately() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = now.addingTimeInterval(3 * 86_400)
+        let known = ProviderUsage(provider: .claude, source: "Claude Code", plan: nil,
+                                  weekly: UsageWindow(utilization: 20, resetsAt: reset), readAt: now)
+        let unknown = ProviderUsage(provider: .grok, source: "Grok Bot", plan: nil,
+                                    weekly: UsageWindow(utilization: 40, resetsAt: nil), readAt: now)
+        let assessment = BurnAssessment(evenPacePercent: 50, runsOutAt: nil, recentRate: nil,
+                                        usualRate: nil, isBurningHot: false)
+        XCTAssertEqual(UsageSummary.headline([(known, assessment), (unknown, .unknown)], now: now),
+                       "Claude is on track. Grok’s pace isn’t known yet.")
+    }
+}

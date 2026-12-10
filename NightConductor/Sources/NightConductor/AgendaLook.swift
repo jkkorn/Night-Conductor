@@ -19,6 +19,10 @@ struct AgendaLook: View {
         let events = state.plannerEvents.filter { $0.date.timeIntervalSinceNow < 60 * 86_400 }.prefix(9)
         VStack(alignment: .leading, spacing: Design.m) {
             Text("night conductor").font(mono).foregroundStyle(Self.lime)
+            WorkPlanningPanel(style: .agenda)
+            if !rows.isEmpty {
+                Text("usage · percent used").font(mono).foregroundStyle(Self.dim)
+            }
             HStack(spacing: Design.m) {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 3) {
@@ -41,6 +45,9 @@ struct AgendaLook: View {
                           + (row.status.shortNote.map { ". \($0)" } ?? ""))
                 }
             }
+            if rows.contains(where: { $0.usage.isResetSinceReading }) {
+                Text("? = no reading since renewal").font(mono).foregroundStyle(Self.dim)
+            }
             if state.claudeReadingIsStale {
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
                     Text("!").font(mono).foregroundStyle(Self.amber)
@@ -54,7 +61,8 @@ struct AgendaLook: View {
             if state.nothingToRead {
                 NothingToReadView().foregroundStyle(Self.paper)
             } else if events.isEmpty {
-                Text("reading your usage…").font(mono).foregroundStyle(Self.dim)
+                Text(rows.isEmpty ? "reading your usage…" : "no upcoming events reported")
+                    .font(mono).foregroundStyle(Self.dim)
             }
             ForEach(Array(events)) { event in
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {

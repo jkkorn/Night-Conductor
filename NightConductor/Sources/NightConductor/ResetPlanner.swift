@@ -7,12 +7,31 @@ struct FreeReset: Equatable, Sendable, Identifiable {
     let expiresAt: Date?
 }
 
+extension ProviderUsage {
+    /// Spending decisions need a measured percentage from the current window.
+    /// A missing renewal is allowed when the source still reports current usage.
+    func canUseForPlanning(now: Date) -> Bool {
+        !isResetSinceReading && !isOld(now: now) && (0...100).contains(weekly.utilization)
+            && (weekly.resetsAt.map { $0.timeIntervalSince1970.isFinite && $0 > now } ?? true)
+    }
+
+    /// A cached forecast stops being actionable when either its prediction
+    /// or the allowance window has passed.
+    func currentRunOut(_ prediction: Date?, now: Date) -> Date? {
+        guard canUseForPlanning(now: now), let prediction, let renewal = weekly.resetsAt,
+              prediction > now, prediction < renewal else { return nil }
+        return prediction
+    }
+}
+
 /// What to do about an account's free resets, from first principles: a free
 /// reset is worth exactly how much of the week you've used when you redeem it.
 /// So a reset that would lapse unused should be redeemed as late as possible,
 /// after spending what's left, and one that outlives the week is kept.
 enum ResetAdvice: Equatable {
     case none
+    /// A grant was reported, but the current week's usage is unavailable.
+    case readingUnavailable
     /// Nothing at risk this week.
     case keep(count: Int, nextExpiry: Date?)
     /// Lapses (or becomes worthless) before you'd use it: spend `roomLeft`
@@ -31,7 +50,7 @@ enum ResetAdvice: Equatable {
     /// Worth a look (and a colored line), as opposed to "nothing to do".
     var isActionable: Bool {
         switch self {
-        case .none, .keep: return false
+        case .none, .readingUnavailable, .keep: return false
         default: return true
         }
     }
@@ -47,7 +66,7 @@ struct PlannerEvent: Equatable, Identifiable {
     /// Which reset an expiry or deadline is about, so two resets expiring at
     /// the same second stay distinct.
     var resetID: String? = nil
-    var id: String { "\(provider.rawValue)-\(kind)-\(Int(date.timeIntervalSince1970))-\(resetID ?? "")" }
+    var id: String { "\(provider.rawValue)-\(kind)-\(SafeNumber.int(date.timeIntervalSince1970, .towardZero))-\(resetID ?? "")" }
 }
 
 enum ResetPlanner {
@@ -67,6 +86,8 @@ enum ResetPlanner {
         // A reset that already expired is not one you have.
         let resets = usage.freeResets.filter { ($0.expiresAt ?? .distantFuture) > now }
         guard !resets.isEmpty else { return .none }
+        guard usage.canUseForPlanning(now: now) else { return .readingUnavailable }
+        let runsOutAt = usage.currentRunOut(runsOutAt, now: now)
         let used = usage.weekly.utilization
         let renews = usage.weekly.resetsAt.flatMap { $0 > now ? $0 : nil }
 
@@ -82,9 +103,13 @@ enum ResetPlanner {
             if expires.timeIntervalSince(renews) <= carryWindow { return (r, renews) }
             return nil
         }
-        if let (reset, deadline) = atRisk.min(by: { $0.1 < $1.1 }) {
+        // Several credits may share the same redeem-by deadline. Spend the
+        // first to expire, consistently even if the account reorders them.
+        if let (reset, deadline) = atRisk.min(by: {
+            ($0.1, $0.0.expiresAt ?? .distantFuture, $0.0.id) < ($1.1, $1.0.expiresAt ?? .distantFuture, $1.0.id)
+        }) {
             if used >= nearLimit { return .redeemNow(reset: reset, deadline: deadline) }
-            if let out = runsOutAt, out > now, out < deadline {
+            if let out = runsOutAt, out < deadline {
                 return .redeemWhenOut(reset: reset, runsOutAt: out, deadline: deadline)
             }
             return .spendThenRedeem(reset: reset, deadline: deadline, roomLeft: max(0, 100 - used))
@@ -98,7 +123,7 @@ enum ResetPlanner {
                 return .atLimit(wait: nil, count: whole.count)
             }
         }
-        if let runsOutAt, runsOutAt > now, used < 100, !whole.isEmpty {
+        if let runsOutAt, used < 100, !whole.isEmpty {
             return .coverShortfall(runsOutAt: runsOutAt, count: whole.count)
         }
         let next = resets.compactMap(\.expiresAt).min()
@@ -136,7 +161,7 @@ enum ResetPlanner {
     static func needsAttentionSoon(_ advice: ResetAdvice, now: Date) -> Bool {
         switch advice {
         case .spendThenRedeem(_, let d, _), .redeemNow(_, let d), .redeemWhenOut(_, _, let d):
-            return d.timeIntervalSince(now) <= 2 * 86_400
+            return d > now && d.timeIntervalSince(now) <= 2 * 86_400
         default: return false
         }
     }
@@ -144,8 +169,8 @@ enum ResetPlanner {
     /// One plain sentence per advice. No em dashes, ever.
     /// Your average daily use so far this week, once there's a day of it.
     static func dailyPace(_ usage: ProviderUsage, now: Date) -> Double? {
-        guard let start = usage.windowStart else { return nil }
-        let days = now.timeIntervalSince(start) / 86_400
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart else { return nil }
+        let days = usage.readAt.timeIntervalSince(start) / 86_400
         guard days >= 1 else { return nil }
         return usage.weekly.utilization / days
     }
@@ -180,6 +205,8 @@ enum ResetPlanner {
         switch advice {
         case .none:
             return "No free resets right now."
+        case .readingUnavailable:
+            return "Refresh your \(provider.displayName) usage to see when to use a free reset."
         case .keep(let count, let next):
             let tail = next.map { ", the next expires \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
             return "\(plural(count))\(tail). Nothing to do this week."
@@ -227,7 +254,7 @@ enum ResetPlanner {
             if let renews = usage.weekly.resetsAt, renews > now {
                 events.append(PlannerEvent(date: renews, provider: p, kind: .weekResets, text: "\(name) week renews"))
             }
-            if let out = runsOutAt, out > now {
+            if let out = usage.currentRunOut(runsOutAt, now: now) {
                 events.append(PlannerEvent(date: out, provider: p, kind: .runsOut, text: "\(name) runs out"))
             }
             let advice = advice(for: usage, runsOutAt: runsOutAt, now: now)

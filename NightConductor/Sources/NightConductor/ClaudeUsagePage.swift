@@ -14,7 +14,7 @@ import Foundation
 ///   • Keeps only short lines shaped like usage ("Weekly reset", "Expires
 ///     Dec 10…", "4 available"). Every other piece of text is dropped the
 ///     moment it's seen: never stored, logged or sent anywhere.
-///   • Stores only the parsed result (titles and expiry dates), in this
+///   • Stores only parsed usage, reset names, dates and reading time, in this
 ///     app's preferences on this Mac. No network involved.
 ///   • Never clicks, types or navigates: it only reads while you happen to
 ///     have Claude's Usage page open.
@@ -25,6 +25,7 @@ enum ClaudeUsagePage {
     /// Bound the walk: a long chat can have tens of thousands of elements.
     static let maxElements = 6000
     static let maxDepth = 60
+    static let maxInventoryAge: TimeInterval = 86_400
 
     struct Reading: Equatable {
         let freeResets: [FreeReset]
@@ -33,12 +34,18 @@ enum ClaudeUsagePage {
         var weeklyUsed: Double? = nil
         /// "Resets Friday 2:00 AM", as the next such moment.
         var renews: Date? = nil
+        /// A percentage-only read does not establish whether grants exist.
+        var inventoryKnown: Bool = true
     }
 
     // MARK: - Reading the screen (Accessibility)
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
     static var isTrusted: Bool { AXIsProcessTrusted() }
+    static var isClaudeInFront: Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .contains { $0.isActive && !$0.isHidden }
+    }
 
     /// Show macOS's own Accessibility prompt (the user grants it in System
     /// Settings; we can't and don't grant it ourselves).
@@ -58,7 +65,7 @@ enum ClaudeUsagePage {
             case .off: return "Off."
             case .notAllowed: return "macOS hasn't allowed Accessibility for Night Conductor yet."
             case .claudeNotRunning: return "Waiting for the Claude app to be open."
-            case .pageNotOpen: return "Open Claude's Settings, then Usage. It's read within a few seconds."
+            case .pageNotOpen: return "Keep Claude's Settings → Usage in front. Night Conductor checks it automatically."
             case .read: return "Read from Claude's Usage page"
             }
         }
@@ -69,55 +76,95 @@ enum ClaudeUsagePage {
         Status(rawValue: UserDefaults.standard.string(forKey: statusKey) ?? "") ?? .off
     }
 
-    static func record(_ status: Status) { UserDefaults.standard.set(status.rawValue, forKey: statusKey) }
+    static func record(_ status: Status) {
+        guard lastStatus != status else { return }
+        UserDefaults.standard.set(status.rawValue, forKey: statusKey)
+    }
 
-    static func readLines() -> [String]? {
+    static func readLines(attempts: Int = 3) -> [String]? {
         guard isEnabled else { record(.off); return nil }
         guard isTrusted else { record(.notAllowed); return nil }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-        else { record(.claudeNotRunning); return nil }
+        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard !applications.isEmpty else { record(.claudeNotRunning); return nil }
+        // Match the preflight when more than one Claude instance exists.
+        guard let app = applications.first(where: { $0.isActive && !$0.isHidden })
+        else { record(.pageNotOpen); return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.25)
         // Electron builds its accessibility tree only when asked, and the
         // first time it takes a moment: ask, and look again if it's empty.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         var kept: [String] = []
-        for attempt in 0..<3 {
+        let attemptCount = min(3, max(1, attempts))
+        for attempt in 0..<attemptCount {
+            guard isEnabled, isTrusted, app.isActive, !app.isHidden else { return nil }
+            var focused: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+                  let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return [] }
+            let window = unsafeBitCast(focused, to: AXUIElement.self)
+            var minimized: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
+            guard (minimized as? Bool) != true else { return [] }
             kept = []
             var visited = 0
-            walk(root, depth: 0, visited: &visited, kept: &kept)
-            if kept.contains("Your usage") || attempt == 2 { break }
+            walk(window, depth: 0, deadline: ProcessInfo.processInfo.systemUptime + 2,
+                 visited: &visited, kept: &kept)
+            if kept.contains("Your usage") || attempt == attemptCount - 1 { break }
             Thread.sleep(forTimeInterval: 0.6)
         }
-        return kept
+        return isEnabled && isTrusted && app.isActive && !app.isHidden ? kept : nil
     }
 
-    private static func walk(_ element: AXUIElement, depth: Int, visited: inout Int, kept: inout [String]) {
+    private static func walk(_ element: AXUIElement, depth: Int, deadline: TimeInterval,
+                             visited: inout Int, kept: inout [String]) {
+        guard visited < maxElements, depth <= maxDepth,
+              ProcessInfo.processInfo.systemUptime < deadline else { return }
         visited += 1
-        guard visited <= maxElements, depth <= maxDepth else { return }
-        for attribute in ["AXValue", "AXTitle", "AXDescription"] {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        kept.append(contentsOf: usageLines { attribute in
             var value: CFTypeRef?
             AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-            if let text = value as? String, let line = usageShaped(text) { kept.append(line) }
-            // Anything else is dropped here, unexamined beyond this check.
-        }
-        var children: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+            return value
+        })
+        guard depth < maxDepth, visited < maxElements,
+              ProcessInfo.processInfo.systemUptime < deadline else { return }
+        // Fetch only the number we can still visit. Copying the complete
+        // children array first defeated the walk's memory/work bounds.
+        var count: CFIndex = 0
+        guard AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &count) == .success,
+              count > 0 else { return }
+        var children: CFArray?
+        AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, 0,
+                                      min(count, maxElements - visited), &children)
         for child in (children as? [AXUIElement]) ?? [] {
-            walk(child, depth: depth + 1, visited: &visited, kept: &kept)
+            guard visited < maxElements, ProcessInfo.processInfo.systemUptime < deadline else { break }
+            walk(child, depth: depth + 1, deadline: deadline, visited: &visited, kept: &kept)
+        }
+    }
+
+    /// Level indicators expose a numeric AXValue and human-readable usage
+    /// in AXValueDescription. Keep titles first so "This week" scopes the
+    /// description that follows it; a bare numeric value is not a percent.
+    static func usageLines(readAttribute: (String) -> Any?) -> [String] {
+        ["AXValue", "AXTitle", "AXDescription", "AXValueDescription"].compactMap { attribute in
+            guard let text = readAttribute(attribute) as? String else { return nil }
+            return usageShaped(text)
         }
     }
 
     /// The only text we keep: short lines that look like the Usage page.
     static func usageShaped(_ raw: String) -> String? {
+        guard raw.utf16.count <= 160 else { return nil }
         // Claude writes dates with non-breaking and narrow spaces
         // ("Dec\u{a0}10, 7:00\u{a0}PM"); make them plain before matching.
         let line = raw.replacingOccurrences(of: #"[\u00A0\u202F\u2009]"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, line.count <= 80 else { return nil }
+        guard !line.hasPrefix("Reset for free ") else { return nil }
         let patterns = [#"^Your usage$"#, #"^Limit resets$"#, #"^\d{1,2} available$"#,
                         #"^This week$"#, #"^\d{1,3}% used$"#, #"^Resets [A-Z][a-z]+ \d{1,2}:\d{2} [AP]M$"#,
                         #"^[A-Za-z][A-Za-z0-9 ]{0,30} reset( · \d{1,2})?$"#,
-                        #"^(All expire|Expires) [A-Z][a-z]{2} \d{1,2}"#]
+                        #"^(All expire|Expires) [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{1,2}:\d{2} [AP]M GMT([+-]\d{1,2}(:\d{2})?)?$"#]
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil } ? line : nil
     }
 
@@ -152,8 +199,9 @@ enum ClaudeUsagePage {
         } else {
             resets = []; available = 0
         }
-        guard weeklyUsed != nil || !resets.isEmpty else { return nil }
-        return Reading(freeResets: resets, availableCount: available, weeklyUsed: weeklyUsed, renews: renews)
+        guard weeklyUsed != nil || lines.contains("Limit resets") else { return nil }
+        return Reading(freeResets: resets, availableCount: available, weeklyUsed: weeklyUsed, renews: renews,
+                       inventoryKnown: lines.contains("Limit resets"))
     }
 
     private static func parseResets(_ lines: [String], now: Date) -> [FreeReset]? {
@@ -161,16 +209,21 @@ enum ClaudeUsagePage {
         var pending: (title: String, count: Int)?
         for line in lines {
             if line == "Limit resets" { continue }
+            if line.hasPrefix("Reset for free ") { continue }
             if line.range(of: #"^[A-Za-z][A-Za-z0-9 ]{0,30} reset( · \d{1,2})?$"#, options: .regularExpression) != nil {
                 let parts = line.components(separatedBy: " · ")
                 let title = parts[0]
                 let count = parts.count > 1 ? (Int(parts[1]) ?? 1) : 1
-                if pending?.title != title { pending = (title, count) }
+                guard count > 0, count <= 20 else { return nil }
+                if let pending, pending.title != title || pending.count != count { return nil }
+                pending = (title, count)
                 continue
             }
             if let p = pending, line.hasPrefix("All expire ") || line.hasPrefix("Expires ") {
                 let dateText = line.replacingOccurrences(of: #"^(All expire|Expires) "#, with: "", options: .regularExpression)
-                guard let expires = parseDate(dateText, now: now) else { return nil }
+                guard let expires = parseDate(dateText, now: now),
+                      expires >= now.addingTimeInterval(-86_400),
+                      expires <= now.addingTimeInterval(400 * 86_400) else { return nil }
                 for i in 0..<min(p.count, 20) {
                     resets.append(FreeReset(id: "claude-\(p.title)-\(Int(expires.timeIntervalSince1970))-\(i)",
                                             title: p.title, expiresAt: expires))
@@ -178,7 +231,7 @@ enum ClaudeUsagePage {
                 pending = nil
             }
         }
-        return resets.isEmpty ? nil : resets
+        return pending == nil ? resets : nil
     }
 
     /// "Friday 2:00 AM" as the next such moment after now (local time).
@@ -235,28 +288,42 @@ enum ClaudeUsagePage {
     static func store(_ reading: Reading, readAt: Date, defaults: UserDefaults = .standard) {
         let items = reading.freeResets.map { ["id": $0.id, "title": $0.title,
                                               "expires": $0.expiresAt?.timeIntervalSince1970 ?? 0] as [String: Any] }
-        var blob: [String: Any] = ["readAt": readAt.timeIntervalSince1970, "items": items]
+        var blob: [String: Any] = ["readAt": readAt.timeIntervalSince1970, "items": items,
+                                   "inventoryKnown": reading.inventoryKnown]
         if let used = reading.weeklyUsed { blob["weeklyUsed"] = used }
         if let renews = reading.renews { blob["renews"] = renews.timeIntervalSince1970 }
         defaults.set(blob, forKey: storeKey)
     }
 
-    struct Stored { let resets: [FreeReset]; let readAt: Date; let weeklyUsed: Double?; let renews: Date? }
+    struct Stored {
+        let resets: [FreeReset]
+        let readAt: Date
+        let weeklyUsed: Double?
+        let renews: Date?
+        /// False means the inventory is unknown, rather than known empty.
+        let inventoryIsFresh: Bool
+    }
 
     static func stored(now: Date, defaults: UserDefaults = .standard) -> Stored? {
         guard let blob = defaults.dictionary(forKey: storeKey),
-              let readAt = (blob["readAt"] as? NSNumber).map({ Date(timeIntervalSince1970: $0.doubleValue) }),
+              let readAtSeconds = SafeFile.finiteNumber(blob["readAt"]),
+              let readAt = SafeFile.validatedReadAt(Date(timeIntervalSince1970: readAtSeconds), now: now),
               let items = blob["items"] as? [[String: Any]] else { return nil }
-        let resets = items.prefix(40).compactMap { item -> FreeReset? in
+        let inventoryKnown = (blob["inventoryKnown"] as? Bool) ?? !items.isEmpty
+        let inventoryIsFresh = inventoryKnown && now.timeIntervalSince(readAt) <= maxInventoryAge
+        let resets = (inventoryIsFresh ? Array(items.prefix(40)) : []).compactMap { item -> FreeReset? in
             guard let id = item["id"] as? String, let title = item["title"] as? String,
-                  let e = (item["expires"] as? NSNumber)?.doubleValue, e > 0 else { return nil }
+                  let e = SafeFile.finiteNumber(item["expires"]), e > 0,
+                  e <= now.addingTimeInterval(400 * 86_400).timeIntervalSince1970 else { return nil }
             let expires = Date(timeIntervalSince1970: e)
             return expires > now ? FreeReset(id: String(id.prefix(80)), title: String(title.prefix(40)), expiresAt: expires) : nil
         }
-        let used = (blob["weeklyUsed"] as? NSNumber)?.doubleValue
-        let renews = (blob["renews"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+        let used = SafeFile.finiteNumber(blob["weeklyUsed"])
+        let renews = SafeFile.finiteNumber(blob["renews"])
+            .flatMap { SafeFile.plausibleReset(Date(timeIntervalSince1970: $0), now: readAt) }
         return Stored(resets: resets, readAt: readAt,
-                      weeklyUsed: used.flatMap { (0...100).contains($0) ? $0 : nil }, renews: renews)
+                      weeklyUsed: used.flatMap { (0...100).contains($0) ? $0 : nil }, renews: renews,
+                      inventoryIsFresh: inventoryIsFresh)
     }
 
     static func forget(defaults: UserDefaults = .standard) { defaults.removeObject(forKey: storeKey) }

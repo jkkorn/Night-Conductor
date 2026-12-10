@@ -10,7 +10,12 @@ struct StatCard: View {
 
     /// Readings we actually have. A window that reset since its last reading
     /// is unknown, so it's left off rather than shown as 0%.
-    private var shown: [ProviderUsage] { providers.filter { !$0.isResetSinceReading } }
+    private var shown: [ProviderUsage] { Self.currentReadings(providers, now: asOf) }
+
+    static func currentReadings(_ providers: [ProviderUsage], now: Date) -> [ProviderUsage] {
+        providers.map { $0.normalized(now: now) }
+            .filter { !$0.isResetSinceReading && !$0.isOld(now: now) }
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -29,7 +34,7 @@ struct StatCard: View {
                     .foregroundStyle(.white)
                     .padding(.top, 14).padding(.bottom, 16)
                 if shown.isEmpty {
-                    Text("No usage readings yet").font(.title3).foregroundStyle(.white.opacity(0.8))
+                    Text("No current usage readings").font(.title3).foregroundStyle(.white.opacity(0.8))
                 } else {
                     VStack(spacing: 16) {
                         ForEach(shown) { StatCardRow(usage: $0) }
@@ -78,11 +83,11 @@ private struct StatCardRow: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(usage.provider.displayName).font(.title3).bold().foregroundStyle(.white)
-                    if let plan = usage.plan {
+                    if let plan = usage.plan, plan != "Grok Bot Plan" {
                         Text(plan).font(.callout).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
-                    Text("\(SafeNumber.int(usage.weekly.utilization))%")
+                    Text("\(SafeNumber.int(usage.weekly.utilization))% used")
                         .font(.system(.title2, design: .rounded)).bold().monospacedDigit()
                         .foregroundStyle(.white)
                 }
@@ -134,7 +139,9 @@ enum StatCardExporter {
     /// Returns what happened, for the button to say.
     @discardableResult
     static func share(providers: [ProviderUsage], now: Date = Date()) -> String {
-        guard !providers.isEmpty else { return "Nothing to share yet: no usage has been read." }
+        guard !StatCard.currentReadings(providers, now: now).isEmpty else {
+            return "Nothing current to share. Refresh a usage reading first."
+        }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NightConductor", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         guard let url = uniqueDestination(in: folder, now: now),
@@ -142,9 +149,14 @@ enum StatCardExporter {
               let image = NSImage(contentsOf: url)
         else { return "Couldn't make the image. Try again in a moment." }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
-        NSWorkspace.shared.open(url)
-        return "Copied to your clipboard and opened in Preview."
+        let copied = NSPasteboard.general.writeObjects([image])
+        let opened = NSWorkspace.shared.open(url)
+        switch (copied, opened) {
+        case (true, true): return "Copied to your clipboard and opened in your image viewer."
+        case (true, false): return "Copied to your clipboard. Paste it into an image editor to save."
+        case (false, true): return "Opened in your image viewer. The clipboard couldn't be updated."
+        case (false, false): return "Image created, but couldn't open or copy it. Try again."
+        }
     }
 
     /// A timestamped name nothing occupies yet, not even a dangling symlink

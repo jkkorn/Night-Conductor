@@ -5,6 +5,7 @@ import Foundation
 /// anything older versions stored about resumes. Settings and
 /// credentials are not touched.
 enum LocalHistory {
+    static let cutoffKey = "usageHistoryClearedAt"
     /// Left behind by the auto-resume versions (1.1.0 and earlier).
     static let legacyKeys = [
         "resumeHistory", "holdLog", "powerLog", "summaryKeys", "summaryBackgroundKeys", "summaryTitle",

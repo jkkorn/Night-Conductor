@@ -12,8 +12,12 @@ OAuth token Claude Code keeps in your Keychain.
 
 ## Run it
 
+Requires Node.js 22.22.2 or newer.
+
 ```bash
 cd raycast
-npm install
+npm ci --ignore-scripts
 npm run dev      # opens in Raycast via `ray develop`
 ```
+
+`npm run typecheck`, `npm run lint:source`, and `npm run build` check the extension locally.

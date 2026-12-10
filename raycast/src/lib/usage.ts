@@ -82,9 +82,7 @@ function parseUsagePayload(payload: unknown): Usage {
   }
 
   const fiveHourRecord = fiveHourWindow as
-    | Record<string, unknown>
-    | null
-    | undefined;
+    Record<string, unknown> | null | undefined;
   return {
     fiveHour,
     weekly,

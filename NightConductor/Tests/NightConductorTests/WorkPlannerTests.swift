@@ -135,6 +135,20 @@ final class WorkPlannerTests: XCTestCase {
         }
     }
 
+    func testShiftStillHelpsAfterCandidatePassesHalfUsed() throws {
+        let local = calendar()
+        let now = date(10, 9, calendar: local)
+        let claude = usage(.claude, 82, readAt: now, renewal: date(11, 2, calendar: local))
+        let chatgpt = usage(.chatgpt, 59, readAt: now, renewal: date(10, 10, calendar: local))
+        let result = try XCTUnwrap(WorkPlanner.recommendation(usages: [claude, chatgpt], assessments: [:],
+                                                            schedule: workweek, now: now, calendar: local))
+        XCTAssertEqual(result.provider, .chatgpt)
+        XCTAssertEqual(result.kind, .shiftWork)
+        let similarRoom = usage(.chatgpt, 75, readAt: now, renewal: date(10, 10, calendar: local))
+        XCTAssertNil(WorkPlanner.recommendation(usages: [claude, similarRoom], assessments: [:],
+                                               schedule: workweek, now: now, calendar: local))
+    }
+
     func testWorkRecommendationsRequireTwoCurrentUsableReadings() {
         let local = calendar()
         let now = date(10, 16, calendar: local)

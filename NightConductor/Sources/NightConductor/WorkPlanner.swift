@@ -94,9 +94,8 @@ struct WorkRecommendation: Equatable, Sendable {
 }
 
 enum WorkPlanner {
-    private static let ampleUsage = 50.0
     private static let constrainedUsage = 80.0
-    private static let meaningfulGap = 25.0
+    private static let meaningfulGap = 10.0
     private static let nearResetLimit = 85.0
     /// Without working hours, only an imminent known renewal can justify a shift.
     private static let unscheduledHorizon: TimeInterval = 24 * 3600
@@ -117,7 +116,9 @@ enum WorkPlanner {
 
         let opportunities = current.compactMap { usage -> Opportunity? in
             let used = usage.weekly.utilization
-            guard used <= ampleUsage, let renewal = usage.weekly.resetsAt,
+            // An account does not stop being useful halfway through its
+            // allowance. The peer comparison below requires meaningful room.
+            guard used < 100, let renewal = usage.weekly.resetsAt,
                   let deadline = window.deadline(before: renewal) else { return nil }
             if let runOut = usage.currentRunOut(assessments[usage.provider]?.runsOutAt, now: now),
                runOut <= deadline.effective { return nil }

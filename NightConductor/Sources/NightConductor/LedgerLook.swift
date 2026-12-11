@@ -68,6 +68,8 @@ struct LedgerLook: View {
                 ledgerRow(row)
                 Divider().opacity(0.6)
             }
+            AllowanceScopeNote(providers: state.providers)
+                .foregroundStyle(.secondary).padding(.top, Design.s)
             if !rows.isEmpty { freeResets(rows) }
 
             Divider().padding(.vertical, Design.m)

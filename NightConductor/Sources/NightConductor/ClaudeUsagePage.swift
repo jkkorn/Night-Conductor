@@ -32,7 +32,7 @@ enum ClaudeUsagePage {
         let availableCount: Int
         /// "This week · 10% used", when the page shows it.
         var weeklyUsed: Double? = nil
-        /// "Resets Friday 2:00 AM", as the next such moment.
+        /// A weekday or calendar-date renewal shown on the page.
         var renews: Date? = nil
         /// A percentage-only read does not establish whether grants exist.
         var inventoryKnown: Bool = true
@@ -143,13 +143,15 @@ enum ClaudeUsagePage {
     }
 
     /// Level indicators expose a numeric AXValue and human-readable usage
-    /// in AXValueDescription. Keep titles first so "This week" scopes the
-    /// description that follows it; a bare numeric value is not a percent.
+    /// in AXValueDescription. Emit structural headings before percentages
+    /// regardless of which AX field supplies them. A numeric value is not a percent.
     static func usageLines(readAttribute: (String) -> Any?) -> [String] {
-        ["AXValue", "AXTitle", "AXDescription", "AXValueDescription"].compactMap { attribute in
+        let lines = ["AXTitle", "AXDescription", "AXValue", "AXValueDescription"].compactMap { attribute -> String? in
             guard let text = readAttribute(attribute) as? String else { return nil }
             return usageShaped(text)
         }
+        func isHeading(_ line: String) -> Bool { line == "This week" || weeklySectionBoundaries.contains(line) }
+        return lines.filter(isHeading) + lines.filter { !isHeading($0) }
     }
 
     /// The only text we keep: short lines that look like the Usage page.
@@ -161,12 +163,23 @@ enum ClaudeUsagePage {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, line.count <= 80 else { return nil }
         guard !line.hasPrefix("Reset for free ") else { return nil }
+        if weeklySectionBoundaries.contains(line) { return line }
+        if line.hasPrefix("Resets "),
+           String(line.dropFirst("Resets ".count)).range(of: datedRenewalPattern, options: .regularExpression) != nil {
+            return line
+        }
         let patterns = [#"^Your usage$"#, #"^Limit resets$"#, #"^\d{1,2} available$"#,
-                        #"^This week$"#, #"^\d{1,3}% used$"#, #"^Resets [A-Z][a-z]+ \d{1,2}:\d{2} [AP]M$"#,
+                        #"^This week$"#, #"^\d{1,3}%( used)?$"#,
+                        #"^Resets (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2}:\d{2} [AP]M$"#,
                         #"^[A-Za-z][A-Za-z0-9 ]{0,30} reset( · \d{1,2})?$"#,
                         #"^(All expire|Expires) [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{1,2}:\d{2} [AP]M GMT([+-]\d{1,2}(:\d{2})?)?$"#]
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil } ? line : nil
     }
+
+    private static let weeklySectionBoundaries: Set<String> = [
+        "Fable", "Sonnet", "Opus", "Haiku", "Claude Code", "Cowork", "Limit resets", "Usage credits",
+    ]
+    private static let datedRenewalPattern = #"^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}), (?:([0-9]{4}), )?([0-9]{1,2}):([0-9]{2}) (AM|PM)(?: GMT([+-][0-9]{1,2}(?::[0-9]{2})?))?$"#
 
     // MARK: - Parsing (pure)
 
@@ -175,16 +188,25 @@ enum ClaudeUsagePage {
     static func parse(_ lines: [String], now: Date, calendar: Calendar = .current) -> Reading? {
         guard lines.contains("Your usage") else { return nil }
 
-        // This week's percent and renewal: the first "% used" and "Resets …"
-        // after "This week".
+        // Only values within the weekly section may establish this week's
+        // usage. A missing weekly value must not borrow a model's percentage.
         var weeklyUsed: Double?, renews: Date?
         if let start = lines.firstIndex(of: "This week") {
             for line in lines[start...] {
-                if weeklyUsed == nil, line.hasSuffix("% used"),
-                   let n = Double(line.dropLast("% used".count)), (0...100).contains(n) { weeklyUsed = n }
+                if weeklySectionBoundaries.contains(line) { break }
+                let suffix = line.hasSuffix("% used") ? "% used" : "%"
+                if weeklyUsed == nil, line.hasSuffix(suffix),
+                   let n = Double(line.dropLast(suffix.count)), (0...100).contains(n) { weeklyUsed = n }
                 if renews == nil, line.hasPrefix("Resets ") {
-                    renews = nextWeekday(String(line.dropFirst("Resets ".count)), now: now, calendar: calendar)
+                    guard let date = renewalDate(String(line.dropFirst("Resets ".count)), now: now, calendar: calendar) else {
+                        // A displayed past/invalid renewal cannot become a
+                        // fresh percentage with an apparently unknown window.
+                        weeklyUsed = nil
+                        break
+                    }
+                    renews = date
                 }
+                if weeklyUsed != nil && renews != nil { break }
             }
         }
 
@@ -202,6 +224,50 @@ enum ClaudeUsagePage {
         guard weeklyUsed != nil || lines.contains("Limit resets") else { return nil }
         return Reading(freeResets: resets, availableCount: available, weeklyUsed: weeklyUsed, renews: renews,
                        inventoryKnown: lines.contains("Limit resets"))
+    }
+
+    /// A near-future weekly renewal, including a dated label after the week
+    /// has renewed. Missing years roll across December; invalid dates never
+    /// normalize into a different day. This is separate from grant expiries,
+    /// which can legitimately be months away.
+    static func renewalDate(_ text: String, now: Date, calendar: Calendar = .current) -> Date? {
+        guard now.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        func isUpcoming(_ date: Date) -> Bool {
+            date > now && date.timeIntervalSince(now) <= 8 * 86_400
+        }
+        guard let expression = try? NSRegularExpression(pattern: datedRenewalPattern),
+              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
+            return nextWeekday(text, now: now, calendar: calendar).flatMap { isUpcoming($0) ? $0 : nil }
+        }
+        func part(_ index: Int) -> String? {
+            Range(match.range(at: index), in: text).map { String(text[$0]) }
+        }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        guard let monthName = part(1), let month = months.firstIndex(of: monthName).map({ $0 + 1 }),
+              let day = part(2).flatMap(Int.init), (1...31).contains(day),
+              let hour = part(4).flatMap(Int.init), (1...12).contains(hour),
+              let minute = part(5).flatMap(Int.init), (0...59).contains(minute) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = calendar.timeZone
+        if let offset = part(7) {
+            let values = offset.dropFirst().split(separator: ":").compactMap { Int($0) }
+            guard let hours = values.first, hours <= 23,
+                  values.count == 1 || (0...59).contains(values[1]),
+                  let zone = timeZone(in: "GMT" + offset) else { return nil }
+            cal.timeZone = zone
+        }
+        let explicitYear = part(3).flatMap(Int.init)
+        let year = explicitYear ?? cal.component(.year, from: now)
+        let years = explicitYear == nil ? [year, year + 1] : [year]
+        for candidateYear in years {
+            let components = DateComponents(year: candidateYear, month: month, day: day,
+                                            hour: hour % 12 + (part(6) == "PM" ? 12 : 0), minute: minute, second: 0)
+            guard let date = cal.date(from: components),
+                  cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date) == components,
+                  isUpcoming(date) else { continue }
+            return date
+        }
+        return nil
     }
 
     private static func parseResets(_ lines: [String], now: Date) -> [FreeReset]? {
@@ -236,6 +302,8 @@ enum ClaudeUsagePage {
 
     /// "Friday 2:00 AM" as the next such moment after now (local time).
     static func nextWeekday(_ text: String, now: Date, calendar: Calendar = .current) -> Date? {
+        guard text.range(of: #"^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2}:\d{2} [AP]M$"#,
+                         options: .regularExpression) != nil else { return nil }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = calendar.timeZone

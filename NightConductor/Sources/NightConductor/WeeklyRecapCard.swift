@@ -193,6 +193,13 @@ struct WeeklyRecapCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(2)
 
+            if recap.providers.contains(where: { $0.provider == .chatgpt }),
+               let scope = ProviderID.chatgpt.allowanceScopeNote {
+                Text(scope).font(.system(size: 12.5))
+                    .foregroundStyle(paper.opacity(0.65))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack {
                 Text("MY TOOLS. MY WEEK.")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -254,7 +261,8 @@ struct WeeklyRecapStoryCopy {
         let rows = recap.providers.map {
             "\($0.provider.displayName): \(Self.points($0.observedPercentagePoints)) observed allowance percentage points."
         }.joined(separator: " ")
-        accessibilitySummary = "My AI week. \(dateRange). \(metric) \(statement). \(context) \(rows) Partial observations. \(recap.coverageNote)"
+        let scopes = recap.providers.compactMap { $0.provider.allowanceScopeDetail }.joined(separator: " ")
+        accessibilitySummary = "My AI week. \(dateRange). \(metric) \(statement). \(context) \(rows) Partial observations. \(recap.coverageNote) \(scopes)"
     }
 
     static func points(_ value: Double) -> String {

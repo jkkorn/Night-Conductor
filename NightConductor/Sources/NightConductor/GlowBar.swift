@@ -28,8 +28,9 @@ struct GlowBar: View {
                         Capsule().fill(.white.opacity(0.25)).frame(height: max(1, height / 3))
                             .padding(.horizontal, height / 2)
                     }
-                    .frame(width: max(height, geo.size.width * fraction))
+                    .frame(width: geo.size.width * fraction)
                     .shadow(color: tint.opacity(0.55), radius: height * 0.8)
+                    .opacity(fraction > 0 ? 1 : 0)
             }
             .animation(reduceMotion ? nil : Motion.fill, value: fraction)
         }

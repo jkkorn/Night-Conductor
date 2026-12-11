@@ -14,6 +14,16 @@ enum ProviderID: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    var allowanceScopeNote: String? {
+        self == .chatgpt ? "ChatGPT: work allowance; ordinary chats excluded." : nil
+    }
+
+    var allowanceScopeDetail: String? {
+        self == .chatgpt
+            ? "Shared across Codex, Work, Workspace Agents and ChatGPT for Excel. Ordinary ChatGPT conversations are not included."
+            : nil
+    }
+
     /// SF Symbol shown beside the meter. Generic on purpose: we don't ship
     /// other companies' logos.
     var symbol: String {

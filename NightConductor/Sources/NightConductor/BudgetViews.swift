@@ -214,6 +214,7 @@ struct BudgetsSection: View {
                         .revealOnAppear(index: index + 1)
                 }
             }
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(.secondary)
             if !state.otherAITools.isEmpty {
                 Text("Also on this Mac: \(state.otherAITools.joined(separator: ", ")). They don't keep a usage reading we can see.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -234,6 +235,20 @@ struct BudgetsSection: View {
         if let scoped = state.usage?.scopedWeekly { extras.append((scoped.modelName, scoped.window)) }
         if let fiveHour = state.usage?.fiveHour { extras.append(("5-hour window", fiveHour)) }
         return extras
+    }
+}
+
+struct AllowanceScopeNote: View {
+    let providers: [ProviderUsage]
+
+    var body: some View {
+        if providers.contains(where: { $0.provider == .chatgpt }),
+           let note = ProviderID.chatgpt.allowanceScopeNote {
+            Text(note).font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(ProviderID.chatgpt.allowanceScopeDetail ?? note)
+                .accessibilityLabel(ProviderID.chatgpt.allowanceScopeDetail ?? note)
+        }
     }
 }
 

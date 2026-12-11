@@ -25,6 +25,7 @@ struct DialsLook: View {
             HStack(alignment: .top, spacing: Design.s) {
                 ForEach(rows) { Dial(row: $0).frame(maxWidth: .infinity) }
             }
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(Self.muted)
             if state.nothingToRead {
                 NothingToReadView().padding(Design.m)
                     .background(Self.sand, in: .rect(cornerRadius: 14))

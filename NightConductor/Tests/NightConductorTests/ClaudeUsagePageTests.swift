@@ -131,4 +131,114 @@ final class ClaudeUsagePageWeekTests: XCTestCase {
         XCTAssertEqual(page.weeklyUsed, 42)
         XCTAssertTrue(page.freeResets.isEmpty)
     }
+
+    func testDatedRenewalAndMeasuredZeroAfterTheWeekRenews() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        let visible = ["Your usage", "No usage yet. 100% of your weekly limit is available.",
+                       "This week", "Resets Dec 18, 2:00 AM", "0%", "Fable", "78% used",
+                       "Resets Dec 17, 2:00 AM", "Limit resets", "0 available"]
+        let kept = visible.compactMap(ClaudeUsagePage.usageShaped)
+        let page = try XCTUnwrap(ClaudeUsagePage.parse(kept, now: read, calendar: cal))
+        XCTAssertEqual(page.weeklyUsed, 0)
+        XCTAssertEqual(page.renews, cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 2)))
+        XCTAssertTrue(page.inventoryKnown)
+        XCTAssertEqual(page.availableCount, 0)
+        XCTAssertFalse(kept.contains(visible[1]), "The prose banner is not retained")
+    }
+
+    func testDatedRenewalScreenshotKeepsThreeGroupedFableResets() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        let expanded = "New model reset · Expires Mar 9, 2027, 4:59 AM GMT-3"
+        let visible = ["Your usage", "No usage yet. 100% of your weekly limit is available.",
+                       "This week", "Resets Dec 18, 2:00 AM", "0%", "Fable", "0%",
+                       "Resets Dec 18, 2:00 AM", "Limit resets", "3 available",
+                       "Fable reset · 3", "Fable reset · 3", "All expire Mar 9, 2027, 4:59 AM GMT-3",
+                       "There’s no Fable usage to reset right now.", expanded, expanded, expanded]
+        let kept = visible.compactMap(ClaudeUsagePage.usageShaped)
+        let page = try XCTUnwrap(ClaudeUsagePage.parse(kept, now: read, calendar: cal))
+        XCTAssertEqual(page.weeklyUsed, 0)
+        XCTAssertEqual(page.renews, cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 2)))
+        XCTAssertEqual(page.availableCount, 3)
+        XCTAssertTrue(page.inventoryKnown)
+        XCTAssertEqual(page.freeResets.count, 3)
+        XCTAssertTrue(page.freeResets.allSatisfy { $0.title == "Fable reset" && !$0.isWholeWeek })
+        XCTAssertEqual(Set(page.freeResets.compactMap(\.expiresAt)),
+                       [cal.date(from: DateComponents(year: 2027, month: 3, day: 9, hour: 4, minute: 59))!])
+        XCTAssertFalse(kept.contains(expanded), "Expanded combined rows must not double-count the grouped inventory")
+    }
+
+    func testMissingWeeklyValueDoesNotBorrowFromFable() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        for weeklyLines in [["This week", "Resets Dec 18, 2:00 AM"], ["This week", "42% used"]] {
+            let visible = ["Your usage"] + weeklyLines
+                + ["Fable", "78% used", "Resets Dec 17, 2:00 AM", "Limit resets", "0 available"]
+            let page = try XCTUnwrap(ClaudeUsagePage.parse(visible.compactMap(ClaudeUsagePage.usageShaped),
+                                                         now: read, calendar: cal))
+            XCTAssertEqual(page.weeklyUsed, weeklyLines.contains("42% used") ? 42 : nil)
+            XCTAssertEqual(page.renews, weeklyLines.contains("42% used") ? nil
+                           : cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 2)))
+        }
+        XCTAssertNil(ClaudeUsagePage.parse(["Your usage", "This week", "Fable", "78% used"],
+                                           now: read, calendar: cal))
+    }
+
+    func testAXHeadingPrecedesPercentageRegardlessOfAttributeOrder() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        for attributes in [["AXValue": "78%", "AXTitle": "Fable"],
+                           ["AXTitle": "78%", "AXValue": "Fable"],
+                           ["AXDescription": "78% used", "AXValueDescription": "Fable"]] {
+            let collected = ClaudeUsagePage.usageLines { attributes[$0] }
+            XCTAssertEqual(collected.first, "Fable")
+            let lines = ["Your usage", "This week", "Resets Dec 18, 2:00 AM"]
+                + collected + ["Limit resets", "0 available"]
+            let reading = try XCTUnwrap(ClaudeUsagePage.parse(lines, now: read, calendar: cal))
+            XCTAssertNil(reading.weeklyUsed, "A model value cannot become the missing weekly value")
+        }
+    }
+
+    func testCalendarRenewalRollsAcrossYearAndHonorsExplicitTimezone() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))!
+        let expected = cal.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 2))!
+        XCTAssertEqual(ClaudeUsagePage.renewalDate("Jan 2, 2:00 AM", now: read, calendar: cal), expected)
+        XCTAssertEqual(ClaudeUsagePage.renewalDate("Jan 2, 2027, 2:00 AM GMT-3", now: read, calendar: cal), expected)
+        XCTAssertEqual(ClaudeUsagePage.renewalDate("Jan 2, 2027, 5:00 AM GMT+0", now: read, calendar: cal), expected)
+    }
+
+    func testInvalidCalendarRenewalsCannotNormalizeOrRollAYearAhead() {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        for text in ["Dec 32, 2:00 AM", "Dec 18, 0:00 AM", "Dec 18, 13:00 PM", "Dec 18, 2:60 AM",
+                     "Dec 18, 2:00 AM GMT+25", "Dec 18, 2:00 AM GMT+1:60", "Dec 18, 2025, 2:00 AM",
+                     "Dec 10, 2:00 AM", "Mar 9, 2027, 2:00 AM", "Dec 18, 2:00 AM extra"] {
+            XCTAssertNil(ClaudeUsagePage.renewalDate(text, now: read, calendar: cal), text)
+        }
+        let february = cal.date(from: DateComponents(year: 2026, month: 2, day: 24, hour: 9))!
+        XCTAssertNil(ClaudeUsagePage.renewalDate("Feb 30, 2:00 AM", now: february, calendar: cal))
+    }
+
+    func testExpiredOrInvalidDisplayedRenewalDoesNotRefreshAnOldPercentage() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+        for label in ["Resets Dec 10, 2:00 AM", "Resets Dec 32, 2:00 AM", "Resets Dec 18, 2025, 2:00 AM"] {
+            for weekly in [["94%", label], [label, "94%"]] {
+                let lines = (["Your usage", "This week"] + weekly + ["Fable", "0%", "Limit resets",
+                    "3 available", "Fable reset · 3", "All expire Mar 9, 2027, 4:59 AM GMT-3"])
+                    .compactMap(ClaudeUsagePage.usageShaped)
+                let reading = try XCTUnwrap(ClaudeUsagePage.parse(lines, now: read, calendar: cal))
+                XCTAssertNil(reading.weeklyUsed, label)
+                XCTAssertNil(reading.renews, label)
+                XCTAssertEqual(reading.freeResets.count, 3)
+            }
+        }
+    }
+
+    func testNewUsageShapesStayAnchoredAndDoNotKeepOrdinaryText() {
+        XCTAssertEqual(ClaudeUsagePage.usageShaped("Resets Dec\u{a0}18, 2:00\u{a0}AM"), "Resets Dec 18, 2:00 AM")
+        XCTAssertEqual(ClaudeUsagePage.usageShaped("Resets Jan 2, 2027, 5:00 AM GMT+0"), "Resets Jan 2, 2027, 5:00 AM GMT+0")
+        XCTAssertEqual(ClaudeUsagePage.usageShaped("0%"), "0%")
+        XCTAssertEqual(ClaudeUsagePage.usageShaped("Fable"), "Fable")
+        for raw in ["0", "My task is 0% complete", "Resets Dec 18, 2:00 AM and a private message",
+                    "No usage yet. 100% of your weekly limit is available.", "Fable private notes"] {
+            XCTAssertNil(ClaudeUsagePage.usageShaped(raw), raw)
+        }
+        XCTAssertTrue(ClaudeUsagePage.usageLines { $0 == "AXValue" ? 0 : nil }.isEmpty)
+    }
 }

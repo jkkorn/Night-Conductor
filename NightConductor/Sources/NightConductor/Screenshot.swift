@@ -182,6 +182,20 @@ enum Screenshotter {
         ]
         // Edge states, so every look can be checked where real users land.
         switch name {
+        case "freshWeek":
+            let renewal = now.addingTimeInterval(7 * 86_400)
+            var claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                                      weekly: UsageWindow(utilization: 0, resetsAt: renewal), readAt: now)
+            claude.freeResets = (1...3).map {
+                FreeReset(id: "demo-fable-\($0)", title: "Fable reset", expiresAt: now.addingTimeInterval(88 * 86_400))
+            }
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: claude.weekly,
+                                       scopedWeekly: ScopedWeekly(modelName: "Fable", window: claude.weekly),
+                                       plan: "Ultra", fetchedAt: now)
+            state.providers = [claude, ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                                                   weekly: UsageWindow(utilization: 30, resetsAt: now.addingTimeInterval(6 * 86_400 + 5 * 3600)),
+                                                   readAt: now)]
+            state.assessments = [.claude: .unknown, .chatgpt: .unknown]
         case "overnightClose":
             let renewal = now.addingTimeInterval(10 * 3600)
             state.workSchedule = WorkSchedule(startHour: 9, endHour: 20, weekdays: Set(2...6))

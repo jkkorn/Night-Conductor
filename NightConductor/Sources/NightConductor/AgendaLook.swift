@@ -45,6 +45,7 @@ struct AgendaLook: View {
                           + (row.status.shortNote.map { ". \($0)" } ?? ""))
                 }
             }
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(Self.dim)
             if rows.contains(where: { $0.usage.isResetSinceReading }) {
                 Text("? = no reading since renewal").font(mono).foregroundStyle(Self.dim)
             }

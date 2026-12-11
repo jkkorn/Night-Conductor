@@ -20,16 +20,44 @@ struct DialsLook: View {
         VStack(alignment: .leading, spacing: Design.l) {
             Text("NIGHT CONDUCTOR")
                 .font(.system(.footnote, design: .rounded)).fontWeight(.heavy).tracking(0.6)
-            if state.signInExpired { signInCard }
+            WorkPlanningPanel(style: .dials)
+            if state.claudeReadingIsStale { signInCard }
             HStack(alignment: .top, spacing: Design.s) {
                 ForEach(rows) { Dial(row: $0).frame(maxWidth: .infinity) }
             }
-            summaryCard(DialsCard.of(rows: rows, bestMove: state.bestMove))
-            if let claude = rows.first(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
-                VStack(alignment: .leading, spacing: Design.xs) {
-                    Text("Claude: ").bold().foregroundColor(Self.terracotta)
-                        + Text(FreeResetLine.text(claude))
-                    Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(Self.muted)
+            if state.nothingToRead {
+                NothingToReadView().padding(Design.m)
+                    .background(Self.sand, in: .rect(cornerRadius: 14))
+            } else if state.workRecommendation == nil {
+                summaryCard(DialsCard.of(rows: rows, bestMove: state.bestMove))
+            }
+            let resetRows = rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+            if !resetRows.isEmpty {
+                VStack(alignment: .leading, spacing: Design.m) {
+                    ForEach(resetRows) { row in
+                        let inventory = ResetInventorySummary(resets: row.usage.freeResets)
+                        VStack(alignment: .leading, spacing: Design.xs) {
+                            let label = inventory.count > 0
+                                ? "\(row.usage.provider.displayName): \(inventory.label)."
+                                : "\(row.usage.provider.displayName) free resets:"
+                            Text(label).bold().foregroundStyle(Self.terracotta)
+                                .accessibilityLabel(inventory.count > 0
+                                    ? "\(row.usage.provider.displayName): \(inventory.accessibilityLabel)"
+                                    : "\(row.usage.provider.displayName) free resets")
+                            if let note = inventory.scopeNote {
+                                Text(note).foregroundStyle(Self.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if state.workRecommendation != nil || state.bestMove?.id != row.id {
+                                Text(FreeResetLine.text(row))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
+                                Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+                            }
+                        }
+                    }
                 }
                 .font(.callout)
                 .padding(Design.m)
@@ -57,7 +85,7 @@ struct DialsLook: View {
         .padding(Design.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Self.sand, in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Self.terracotta.opacity(0.5), lineWidth: 1))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Self.terracotta.opacity(0.5), lineWidth: 1) }
         .accessibilityElement(children: .combine)
     }
 
@@ -87,6 +115,7 @@ struct DialsCard: Equatable {
 
     static func of(rows: [PlannerRow], bestMove: PlannerRow?, now: Date = Date()) -> DialsCard {
         guard !rows.isEmpty else { return DialsCard(title: "READING", sentence: "Reading your usage…") }
+        // (nothing-to-read is shown by the look itself, with the how-to list)
         if let move = bestMove {
             return DialsCard(title: "BEST MOVE NOW",
                              sentence: "\(move.usage.provider.displayName): " + FreeResetLine.text(move, now: now))
@@ -99,7 +128,11 @@ struct DialsCard: Equatable {
             let sentence = worst.status.sentence(usage: worst.row.usage, assessment: worst.row.assessment, now: now)
             return DialsCard(title: "HEADS UP", sentence: "\(worst.row.usage.provider.displayName): \(sentence)")
         }
-        return DialsCard(title: "ALL GOOD", sentence: "Every week has room. No free reset needs using.")
+        // Old readings and unknown pace cannot support an "all good" verdict.
+        if ranked.contains(where: { $0.status.isInformational }) {
+            return DialsCard(title: "HEADS UP", sentence: UsageSummary.headline(rows.map { ($0.usage, $0.assessment) }, now: now))
+        }
+        return DialsCard(title: "ALL GOOD", sentence: "Every week has room.")
     }
 }
 
@@ -108,32 +141,36 @@ enum DialsAccessibility {
     static func label(_ row: PlannerRow, now: Date = Date()) -> String {
         let used = row.usage.isResetSinceReading ? "no reading" : UsageWording.used(row.usage.weekly.utilization)
         let reset = row.usage.weekly.resetsAt.map { "resets \(ResetWatch.countdown(to: $0, now: now))" }
-            ?? "reset time unknown"
-        return "\(row.usage.provider.displayName): \(used), \(reset)"
+            ?? "renewal time unknown"
+        let note = PaceStatus.of(row.usage, row.assessment, now: now).shortNote.map { ". \($0)" } ?? ""
+        return "\(row.usage.provider.displayName): \(used), \(reset)\(note)"
     }
 }
 
+/// One account: the ring and the big number say the same thing (how much
+/// of the week is used), and the line under it says when it comes back.
+/// Charcoal normally, terracotta only when it needs attention.
 private struct Dial: View {
     let row: PlannerRow
 
-    private var color: Color {
-        if row.status.warningTint != nil { return DialsLook.terracotta }
-        return row.usage.weekly.utilization < 40 ? DialsLook.teal : DialsLook.charcoal
-    }
+    private var warning: Bool { row.status.warningTint != nil }
+    private var isOld: Bool { row.usage.isOld() }
 
     var body: some View {
         VStack(spacing: Design.xs) {
             ZStack {
                 Circle().stroke(DialsLook.sand, lineWidth: 8)
                 Circle()
-                    .trim(from: 0, to: min(row.usage.weekly.utilization, 100) / 100)
-                    .stroke(color, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .trim(from: 0, to: row.usage.isResetSinceReading ? 0 : min(row.usage.weekly.utilization, 100) / 100)
+                    .stroke(warning ? DialsLook.terracotta : DialsLook.charcoal,
+                            style: StrokeStyle(lineWidth: 8, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .opacity(isOld ? 0.4 : 1)
                 VStack(spacing: 0) {
-                    Text(ResetWatch.short(to: row.usage.weekly.resetsAt))
+                    Text(row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%")
                         .font(.system(.title2, design: .rounded)).fontWeight(.heavy)
                         .minimumScaleFactor(0.6).lineLimit(1)
-                    Text("TO RESET")
+                    Text("USED")
                         .font(.system(.caption2, design: .rounded)).fontWeight(.semibold)
                         .foregroundStyle(DialsLook.muted)
                 }
@@ -141,11 +178,21 @@ private struct Dial: View {
             .frame(width: 84, height: 84)
             Text(row.usage.provider.displayName)
                 .font(.system(.callout, design: .rounded)).fontWeight(.bold)
-            Text(row.usage.isResetSinceReading ? "no reading" : UsageWording.used(row.usage.weekly.utilization))
+            Text(caption)
                 .font(.caption)
-                .foregroundStyle(row.status.warningTint != nil ? DialsLook.terracotta : DialsLook.muted)
+                .foregroundStyle(warning ? DialsLook.terracotta : DialsLook.muted)
+                .lineLimit(2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DialsAccessibility.label(row))
+    }
+
+    private var caption: String {
+        if row.usage.isResetSinceReading { return "no reading yet" }
+        if warning, let note = row.status.shortNote { return "⚠︎ " + note.lowercased() }
+        if isOld { return "old reading" }
+        guard let resets = row.usage.weekly.resetsAt else { return "reset time unknown" }
+        return "renews " + ResetWatch.countdown(to: resets, now: Date())
     }
 }

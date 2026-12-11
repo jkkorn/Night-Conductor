@@ -16,9 +16,9 @@ enum Notifications {
 
     /// "Claude's week reset. You're back to 0% used."
     static func postWeekReset(provider: ProviderID, next: Date?) {
-        let nextText = next.map { " Next reset \($0.formatted(.dateTime.weekday(.wide).hour().minute()))." } ?? ""
+        let nextText = next.map { " Next renewal \($0.formatted(.dateTime.weekday(.wide).hour().minute()))." } ?? ""
         post(id: "night-conductor.reset.\(provider.rawValue)",
-             title: "\(provider.displayName)\u{2019}s week reset",
+             title: "\(provider.displayName)\u{2019}s week renewed",
              body: "Your weekly allowance is fresh again.\(nextText)")
     }
 

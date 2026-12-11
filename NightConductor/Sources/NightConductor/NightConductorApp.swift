@@ -12,6 +12,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Main {
     static func main() {
         let args = CommandLine.arguments
+        #if DEBUG
+        // Isolated UI QA: no AppState, account readers, defaults or real history.
+        if args.contains("--preview-weekly-recap") {
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.regular)
+                app.finishLaunching()
+                guard WeeklyRecapExporter.preview(recap: WeeklyRecapDemo.make(variant: "comparison"), isDemo: true)
+                else { exit(1) }
+                app.run()
+            }
+            return
+        }
+        #endif
+        if let flagIndex = args.firstIndex(of: "--render-weekly-recap"), args.count > flagIndex + 1 {
+            let variant = args.firstIndex(of: "--state").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil } ?? "comparison"
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.accessory)
+                app.finishLaunching()
+                let success = WeeklyRecapExporter.render(recap: WeeklyRecapDemo.make(variant: variant),
+                                                        to: URL(fileURLWithPath: args[flagIndex + 1]), isDemo: true)
+                if !success {
+                    FileHandle.standardError.write(Data("Couldn't render weekly recap.\n".utf8))
+                    exit(1)
+                }
+                print("Wrote \(args[flagIndex + 1])")
+            }
+            return
+        }
         if let flagIndex = args.firstIndex(of: "--render-screenshot"), args.count > flagIndex + 1 {
             var stateName = "default"
             if let s = args.firstIndex(of: "--state"), args.count > s + 1 { stateName = args[s + 1] }
@@ -42,6 +72,25 @@ enum Main {
             }
             return
         }
+        if args.contains("--claude-page") {
+            // Proof of the opt-in reader: prints only what it would keep.
+            let defaults = UserDefaults.standard
+            let previousArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            var arguments = previousArguments
+            arguments[ClaudeUsagePage.enabledKey] = true
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            defer { defaults.setVolatileDomain(previousArguments, forName: UserDefaults.argumentDomain) }
+            guard let lines = ClaudeUsagePage.readLines() else {
+                print("Not readable: needs Accessibility and the Claude app running"); return
+            }
+            print("kept \(lines.count) usage-shaped lines")
+            if let page = ClaudeUsagePage.parse(lines, now: Date()) {
+                for r in page.freeResets { print("  \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "?")") }
+            } else {
+                print("  not the Usage page (or it didn't add up)")
+            }
+            return
+        }
         if args.contains("--usage") {
             // Local readers only (no network, no credentials): proof of what
             // the budgets section will show for ChatGPT and Grok.
@@ -57,7 +106,7 @@ enum Main {
                     print("  free reset \(r.title), expires \(r.expiresAt.map { "\($0)" } ?? "unknown")")
                 }
                 print("  plan: " + ResetPlanner.sentence(ResetPlanner.advice(for: shown, runsOutAt: a.runsOutAt, now: now),
-                                                         provider: shown.provider, now: now))
+                                                         provider: shown.provider, now: now, usage: shown))
             }
             print("Other AI tools without usage data: \(InstalledAITools.detectWithoutUsage())")
             return
@@ -95,29 +144,70 @@ struct MenuBarLabel: View {
             // Uses the corrected readings (never a number from before a reset).
             let rows = state.providers.map { ($0, state.assessments[$0.provider] ?? .unknown) }
             let urgent = UsageSummary.mostUrgent(rows)
-            let shown = urgent ?? claude
-            let reading = MenuBarReading.of(shown, signInExpired: state.signInExpired)
-            let tint = urgent.map { PaceStatus.of($0, state.assessments[$0.provider] ?? .unknown).warningTint } ?? nil
-            // A free reset that will go unused unless you act soon.
-            let lapsing = state.plannerRows.first { ResetPlanner.needsAttentionSoon($0.advice, now: Date()) }
-            HStack(spacing: 3) {
-                if let lapsing {
-                    Image(systemName: "gift.fill")
-                        .accessibilityLabel("\(lapsing.usage.provider.displayName) has a free reset to use soon")
+            let recommendation = state.workRecommendation
+            let suggested = recommendation.flatMap { advice in state.providers.first { $0.provider == advice.provider } }
+            let shown = suggested ?? urgent ?? claude
+            let reading = MenuBarReading.of(shown, signInExpired: state.claudeReadingIsStale)
+            let warning = PaceStatus.of(shown, state.assessments[shown.provider] ?? .unknown).warningTint != nil
+            let help = recommendation.map { "\($0.headline). \($0.detail)" } ?? reading.help
+            HStack(spacing: 4) {
+                // The menu bar ignores frames, so the icon is resized as an image.
+                if shown.provider != .claude, let icon = MenuBarRing.icon(shown.provider) {
+                    Image(nsImage: icon)
                 }
-                if let urgent {
-                    ProviderIcon(provider: urgent.provider, size: 14)
-                }
-                UsageRing(value: reading.percent ?? 0, tint: tint)
-                    .opacity(reading.isDimmed ? 0.45 : 1)
+                // A menu bar label only draws images and text, so the ring is
+                // drawn into an image (a SwiftUI shape here is silently dropped).
+                Image(nsImage: MenuBarRing.image(percent: reading.percent, warning: warning, dimmed: reading.isDimmed))
                 Text(reading.text)
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(reading.isDimmed ? .secondary : .primary)
+                    .monospacedDigit()
             }
-            .help(reading.help + (lapsing.map { ". \($0.usage.provider.displayName): " + FreeResetLine.text($0) } ?? ""))
-            .accessibilityLabel(reading.help)
+            .help(help)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(help)
         } else {
             Image(systemName: "moon.stars.fill")
         }
+    }
+}
+
+@MainActor
+extension MenuBarRing {
+    /// An account's app icon at menu bar size (16pt), or nil.
+    static func icon(_ provider: ProviderID) -> NSImage? {
+        guard let source = ProviderBrand.icon(provider), let copy = source.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
+    }
+}
+
+/// The menu bar ring as an image. Template (follows the menu bar's light or
+/// dark look) unless it carries a warning, which is drawn in orange.
+enum MenuBarRing {
+    static func image(percent: Double?, warning: Bool, dimmed: Bool) -> NSImage {
+        let size = NSSize(width: 14, height: 14)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let lineWidth: CGFloat = 2.2
+            let inset = rect.insetBy(dx: lineWidth / 2 + 0.5, dy: lineWidth / 2 + 0.5)
+            let alpha: CGFloat = dimmed ? 0.45 : 1
+            let track = NSBezierPath(ovalIn: inset)
+            track.lineWidth = lineWidth
+            NSColor.black.withAlphaComponent(0.3 * alpha).setStroke()
+            if percent == nil { track.setLineDash([2, 2], count: 2, phase: 0) }
+            track.stroke()
+            guard let percent, percent > 0 else { return true }
+            let fraction = min(percent, 100) / 100
+            let arc = NSBezierPath()
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            arc.appendArc(withCenter: center, radius: inset.width / 2,
+                          startAngle: 90, endAngle: 90 - 360 * fraction, clockwise: true)
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            (warning ? NSColor.systemOrange : NSColor.black).withAlphaComponent(alpha).setStroke()
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = !warning
+        image.accessibilityDescription = percent.map { "\(Int($0.rounded()))% used" } ?? "No reading yet"
+        return image
     }
 }

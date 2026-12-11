@@ -119,7 +119,7 @@ enum UsageClient {
 
     /// A window the API may send as `null` (Claude's retired 5-hour window).
     static func parseOptionalWindow(_ raw: Any?) -> UsageWindow? {
-        guard raw is [String: Any] else { return nil }
+        guard let dict = raw as? [String: Any], SafeFile.finiteNumber(dict["utilization"]) != nil else { return nil }
         return parseWindow(raw)
     }
 
@@ -141,27 +141,51 @@ enum UsageClient {
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.timeoutInterval = 30
 
-        let (data, response): (Data, URLResponse)
+        let data: Data
         do {
-            (data, response) = try await tokenSession.data(for: request)
+            data = try await responseData(for: request)
+        } catch let error as UsageError {
+            throw error
         } catch {
             throw UsageError.network(error.localizedDescription)
         }
+        return try parseSnapshot(data, now: now, plan: cred.plan)
+    }
+
+    static let maxResponseBytes = 262_144
+
+    /// Stream into a bounded buffer: a malformed endpoint response cannot
+    /// grow memory indefinitely before the JSON parser gets to reject it.
+    static func responseData(for request: URLRequest, session: URLSession = tokenSession) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         let code = (response as? HTTPURLResponse)?.statusCode ?? -1
         if code == 429 { throw UsageError.rateLimited }
         if code == 401 || code == 403 { throw UsageError.signInExpired } // revoked / clock skew
         guard code == 200 else {
             throw UsageError.network("usage endpoint returned \(code)")
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard response.expectedContentLength <= Int64(maxResponseBytes) else { throw UsageError.badPayload }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < maxResponseBytes else { throw UsageError.badPayload }
+            data.append(byte)
+        }
+        return data
+    }
+
+    static func parseSnapshot(_ data: Data, now: Date, plan: String?) throws -> UsageSnapshot {
+        guard data.count <= maxResponseBytes,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sevenDay = parseOptionalWindow(object["seven_day"]) else {
             throw UsageError.badPayload
         }
         return UsageSnapshot(
             fiveHour: parseOptionalWindow(object["five_hour"]),
-            sevenDay: parseWindow(object["seven_day"]),
+            sevenDay: sevenDay,
             scopedWeekly: parseScopedWeekly(object["limits"]),
             weeklyStartedAt: parseWindowStart(object["seven_day_breakdown"]),
-            plan: cred.plan,
+            plan: plan,
             fetchedAt: now
         )
     }
@@ -179,7 +203,8 @@ enum UsageClient {
             else { continue }
             let name = displayText(rawName)
             guard !name.isEmpty else { continue }
-            let pct = SafeFile.clampPercent((limit["percent"] as? NSNumber)?.doubleValue ?? 0)
+            guard let percent = SafeFile.finiteNumber(limit["percent"]) else { continue }
+            let pct = SafeFile.clampPercent(percent)
             let resets = (limit["resets_at"] as? String).flatMap(ISO.parse)
             return ScopedWeekly(modelName: name,
                                 window: UsageWindow(utilization: pct, resetsAt: resets))
@@ -242,7 +267,7 @@ extension UsageClient {
     }
 
     /// SIGTERM, then SIGKILL if it's still there after a short grace.
-    private static func stop(_ process: Process, exited: DispatchSemaphore) {
+    static func stop(_ process: Process, exited: DispatchSemaphore) {
         guard process.isRunning else { return }
         process.terminate()
         if exited.wait(timeout: .now() + 2) == .timedOut {
@@ -277,8 +302,14 @@ private final class BoundedBuffer: @unchecked Sendable {
 /// The session that carries the OAuth token: no cache or cookies on disk, and
 /// it refuses to follow redirects, so the Authorization header can only ever
 /// go to the one host we addressed.
-private let tokenSession = URLSession(configuration: .ephemeral,
-                                      delegate: NoRedirects(), delegateQueue: nil)
+private let tokenSession: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = 30
+    // The request timeout is an idle timer. Bound total time too, so a
+    // response that drips bytes cannot hold the refresh gate indefinitely.
+    configuration.timeoutIntervalForResource = 30
+    return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+}()
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,

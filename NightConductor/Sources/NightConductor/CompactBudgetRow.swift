@@ -17,10 +17,10 @@ struct CompactBudgetRow: View {
                     Text(usage.provider.displayName).font(.body).bold()
                     if usage.isResetSinceReading {
                         EmptyView() // "No reading yet" on the right says it
-                    } else if Date().timeIntervalSince(usage.readAt) > UsageSummary.staleAfter {
+                    } else if usage.isOld() {
                         Label("old reading", systemImage: "clock.badge.questionmark")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    } else if let plan = usage.plan {
+                    } else if let plan = usage.plan, !plan.localizedCaseInsensitiveContains(usage.provider.displayName) {
                         Text(plan).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: Design.s)
@@ -51,8 +51,9 @@ struct CompactBudgetRow: View {
         .buttonStyle(PressableStyle())
         .onHover(perform: setHover)
         .accessibilityLabel(usage.isResetSinceReading
-            ? "\(usage.provider.displayName): week reset, no reading yet"
-            : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week, on track")
+            ? "\(usage.provider.displayName): week renewed, no reading yet"
+            : "\(usage.provider.displayName): \(UsageWording.used(usage.weekly.utilization)) this week"
+                + (usage.isOld() ? ", old reading" : ""))
         .accessibilityHint("Shows details")
     }
 
@@ -68,7 +69,7 @@ struct UsedFigure: View {
     var font: Font = .title3
 
     var body: some View {
-        Text("\(Text("\(Int(percent.rounded()))%").font(font.monospacedDigit()).bold().fontDesign(.rounded)) \(Text("used").font(.callout).foregroundStyle(.secondary))")
+        Text("\(Text("\(SafeNumber.int(percent))%").font(font.monospacedDigit()).bold().fontDesign(.rounded)) \(Text("used").font(.callout).foregroundStyle(.secondary))")
             .contentTransition(.numericText(value: percent))
             .animation(Motion.fill, value: percent)
     }

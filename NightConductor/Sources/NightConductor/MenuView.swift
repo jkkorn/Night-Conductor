@@ -66,7 +66,12 @@ struct MenuView: View {
         // Never in screenshot mode: docs must use curated demo data, not live.
         .onAppear {
             guard !state.isScreenshot else { return }
-            Task { await state.refreshUsage(force: !state.usageIsFresh()) }
+            Task {
+                // Re-read the local sources now (Grok Bot, Codex, Claude's
+                // Usage page): you may have just opened one of those apps.
+                state.lastLocalProviderRead = nil
+                await state.refreshUsage(force: !state.usageIsFresh())
+            }
         }
     }
 
@@ -75,10 +80,15 @@ struct MenuView: View {
         let rows = state.plannerRows
         return VStack(alignment: .leading, spacing: Design.l) {
             header
-            if state.signInExpired { signInNotice }
-            WeekTimeline(rows: rows).revealOnAppear(index: 1)
-            usageSection
-            FreeResetsCard(rows: rows).revealOnAppear(index: 4)
+            WorkPlanningPanel(style: .nightSky)
+            if state.claudeReadingIsStale { signInNotice }
+            if state.nothingToRead {
+                NothingToReadView().glassCard()
+            } else {
+                WeekTimeline(rows: rows).revealOnAppear(index: 1)
+                usageSection
+                FreeResetsCard(rows: rows).revealOnAppear(index: 4)
+            }
             Divider()
             PopoverFooter(showSettings: $showSettings).revealOnAppear(index: 6)
         }
@@ -112,8 +122,12 @@ struct MenuView: View {
                         .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
+                        .foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        // Readable on the bright daytime sky too, not just at night.
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.3), in: .capsule)
+                        .padding(.leading, -6)
                         .contentTransition(.opacity)
                 }
                 Spacer()
@@ -145,10 +159,9 @@ struct MenuView: View {
             .filter { $0.1 > Date() }
             .min { $0.1 < $1.1 }
         guard let (provider, date) = next else {
-            return "Reading your usage…"
+            return state.nothingToRead ? "Nothing to read yet" : "Reading your usage…"
         }
-        let move = state.bestMove.map { " · \($0.usage.provider.displayName) needs a plan" } ?? ""
-        return "\(provider.provider.displayName) resets \(ResetWatch.countdown(to: date, now: Date()))\(move)"
+        return "\(provider.provider.displayName) renews \(ResetWatch.countdown(to: date, now: Date()))"
     }
 
     /// Every AI subscription we can read, one card each (BudgetViews.swift).
@@ -159,8 +172,34 @@ struct MenuView: View {
 /// wording, shown by every look in its own style.
 enum SignInNotice {
     static let symbol = "person.crop.circle.badge.exclamationmark"
-    static let advice = "Open Claude Code to refresh it. Until then Claude's numbers are from the last reading."
+    static let advice = "Claude's numbers are from the last reading. To refresh them, open Claude Code once, "
+        + "or turn on \u{201C}Read from the Claude app\u{201D} in Settings."
     static let sentence = "Claude sign-in expired. " + advice
+}
+
+/// First launch with nothing readable: say what the app reads and how to
+/// make each one show up, instead of "Reading…" forever.
+enum NothingToRead {
+    static let title = "Nothing to show yet"
+    static let lines = [
+        "Claude: sign in to Claude Code, or turn on \u{201C}Read from the Claude app\u{201D} in Settings.",
+        "ChatGPT: sign in to the ChatGPT or Codex app.",
+        "Grok: open Grok Bot once.",
+    ]
+}
+
+struct NothingToReadView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.s) {
+            Text(NothingToRead.title).font(.headline)
+            ForEach(NothingToRead.lines, id: \.self) { line in
+                Label(line, systemImage: "arrow.right.circle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct ToolbarTextButton: View {
@@ -189,24 +228,40 @@ struct ToolbarTextButton: View {
 /// open of the popover. Lives at the bottom of Settings.
 struct AboutSection: View {
     @EnvironmentObject var state: AppState
+    @State private var shareResult: String?
     @State private var historyCleared = false
+    @State private var confirmingClear = false
 
     var body: some View {
         VStack(spacing: Design.s) {
             HStack {
-                Button("Share my AI week", systemImage: "square.and.arrow.up") {
-                    StatCardExporter.share(providers: state.providers)
+                Button("Preview my AI week", systemImage: "square.and.arrow.up") {
+                    shareResult = WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                        ? nil : "The preview could not be created. Please try again."
                 }
-                .disabled(state.providers.allSatisfy(\.isResetSinceReading))
-                Button(historyCleared ? "History cleared" : "Clear history",
+                .help("Preview a Story image before choosing whether to copy or save it")
+                // Two steps: the first click asks, the second clears. No alert
+                // (a modal alert closes a menu bar popover on some systems).
+                Button(historyCleared ? "History cleared"
+                       : confirmingClear ? "Click again to clear" : "Clear history",
                        systemImage: historyCleared ? "checkmark" : "trash") {
-                    state.clearLocalHistory()
-                    historyCleared = true
+                    if confirmingClear {
+                        state.clearLocalHistory()
+                        historyCleared = true
+                        confirmingClear = false
+                    } else {
+                        confirmingClear = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { confirmingClear = false }
+                    }
                 }
+                .tint(confirmingClear ? .red : nil)
                 .disabled(historyCleared)
-                .help("Forget resumed session titles, keep-awake logs and usage samples on this Mac")
+                .help("Forget usage samples and Claude's stored free resets on this Mac")
             }
             .controlSize(.small)
+            if let shareResult {
+                Text(shareResult).font(.caption).foregroundStyle(.secondary)
+            }
             if !state.isScreenshot {  // the offscreen render has no bundle version
                 Text("Night Conductor \(UpdateChecker.currentVersion)")
                     .foregroundStyle(.secondary)
@@ -236,14 +291,20 @@ struct SettingsPane: View {
     @AppStorage(AlertSettings.resetLapseKey) private var alertResetLapse = true
     @AppStorage(AlertSettings.sensitivityKey) private var alertSensitivity = BurnSensitivity.balanced.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginItemError: String?
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Look").font(.caption).bold()
             LookPicker()
             Divider()
-            Toggle("Show Claude usage in menu bar", isOn: $menuBarUsage)
+            ClaudePageSetting()
+            Divider()
+            Toggle("Show usage in menu bar", isOn: $menuBarUsage)
                 .font(.caption)
                 .toggleStyle(.checkbox)
+            Divider()
+            Text("Working hours").font(.caption).bold()
+            WorkingHoursSettings()
             Divider()
             Text("Alerts").font(.caption).bold()
             Toggle("Tell me when I'm burning faster than usual", isOn: $alertBurnHot)
@@ -260,16 +321,16 @@ struct SettingsPane: View {
                     .padding(.leading, 18)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Toggle("Warn me if I'll run out before a reset", isOn: $alertRunOut)
+            Toggle("Warn me if I'll run out before my week renews", isOn: $alertRunOut)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Toggle("Tell me when a week resets", isOn: $alertWeekReset)
+            Toggle("Tell me when a week renews", isOn: $alertWeekReset)
                 .font(.caption)
                 .toggleStyle(.checkbox)
             Toggle("Remind me the day before a free reset would go unused", isOn: $alertResetLapse)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Text("Covers every account above. Each alert is sent once: run-out and reset once per week, burning fast at most every 3 hours.")
+            Text("Covers Claude, ChatGPT and Grok. Each alert is sent once: run-out and renewal once per week, burning fast at most every 3 hours.")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Launch at login", isOn: $launchAtLogin)
@@ -277,6 +338,7 @@ struct SettingsPane: View {
                 .toggleStyle(.checkbox)
                 .onChange(of: launchAtLogin) { _, enabled in
                     do {
+                        loginItemError = nil
                         if enabled {
                             try SMAppService.mainApp.register()
                         } else {
@@ -284,9 +346,13 @@ struct SettingsPane: View {
                         }
                     } catch {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
+                        loginItemError = "Couldn’t change Launch at login. Check Login Items in System Settings."
                     }
                 }
-            Divider()
+            if let loginItemError {
+                Text(loginItemError).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider().opacity(0.4)
             HStack {
                 if !state.isScreenshot {  // the offscreen render has no bundle version
@@ -313,6 +379,9 @@ struct SettingsPane: View {
                     Spacer()
                     Link("Download", destination: url).controlSize(.small)
                 }
+            } else if checkedUpToDate && state.updateCheckFailed {
+                Text("Couldn't check for updates. Try again.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if checkedUpToDate {
                 Text("You're on the latest version.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -323,4 +392,62 @@ struct SettingsPane: View {
         .glassCard()
     }
 
+}
+
+/// The opt-in for reading Claude's free resets off its Usage page, with the
+/// privacy terms in plain words right under the switch.
+struct ClaudePageSetting: View {
+    @EnvironmentObject var state: AppState
+    @AppStorage(ClaudeUsagePage.enabledKey) private var enabled = false
+    @State private var trusted = ClaudeUsagePage.isTrusted
+    @State private var status = ClaudeUsagePage.lastStatus
+
+    private var statusText: String {
+        Self.statusText(status: status, page: ClaudeUsagePage.stored(now: Date()))
+    }
+
+    static func statusText(status: ClaudeUsagePage.Status, page: ClaudeUsagePage.Stored?) -> String {
+        guard status == .read, let page else { return status.sentence }
+        let prefix = "Read from Claude's Usage page at \(page.readAt.formatted(date: .abbreviated, time: .shortened)): "
+        guard page.inventoryIsFresh else { return prefix + "free reset inventory is unknown." }
+        return prefix + "\(page.resets.count) free reset\(page.resets.count == 1 ? "" : "s")."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.s) {
+            Toggle("Read from the Claude app", isOn: $enabled)
+                .font(.caption).toggleStyle(.checkbox)
+                .onChange(of: enabled) { _, on in
+                    if on && !ClaudeUsagePage.isTrusted { ClaudeUsagePage.requestAccess() }
+                    if !on { ClaudeUsagePage.forget() }
+                    state.claudePageReadingChanged()
+                    refreshStatus()
+                }
+            Text("Uses macOS Accessibility to read usage-shaped text in Claude’s focused window. Bring Claude’s Usage page to the front. Stores parsed reset names and dates, weekly percentage, renewal time, and read time on this Mac. The parsed page data isn’t sent over the network. Turning this off forgets the saved reading.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if enabled {
+                Label(statusText, systemImage: status == .read ? "checkmark.circle.fill" : "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(status == .read ? Color.green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if enabled && !trusted {
+                Button("Allow Accessibility…") { ClaudeUsagePage.requestAccess() }
+                    .controlSize(.small)
+            }
+        }
+        .onAppear(perform: refreshStatus)
+        .onReceive(state.$claudePageStatus) { _ in refreshStatus() }
+        // macOS announces Accessibility trust changes; no polling needed.
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))) { _ in
+            // The trust flag updates a moment after the notification.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: refreshStatus)
+        }
+    }
+
+    private func refreshStatus() {
+        trusted = ClaudeUsagePage.isTrusted
+        status = trusted ? ClaudeUsagePage.lastStatus : .notAllowed
+    }
 }

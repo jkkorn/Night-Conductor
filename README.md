@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-15%2B-0b0b12?logo=apple&logoColor=white" alt="macOS 15+">
-  <img src="https://img.shields.io/badge/Swift-5.9-f05138?logo=swift&logoColor=white" alt="Swift 5.9">
+  <img src="https://img.shields.io/badge/Swift_tools-6.0-f05138?logo=swift&logoColor=white" alt="Swift tools 6.0">
   <img src="https://img.shields.io/badge/license-MIT-6a6ae6" alt="MIT License">
   <img src="https://img.shields.io/badge/menu_bar-native-34c759" alt="Native menu bar app">
 </p>
@@ -32,11 +32,28 @@ For each subscription it shows how much of the week you've used, when the week
 comes back, and whether you'll run out first. If you have free resets, it tells
 you what to do with them.
 
-It only reads. It never starts or resumes a session, never touches another
-app, and never redeems a reset for you. That part is always your call.
+It reads usage. It never starts or resumes a session, clicks in another app,
+or redeems a reset for you. That part is always your call.
 
 It started as a tool that resumed my Conductor sessions at night. The limits
 changed, so the app did too.
+
+## Plan useful work around your allowances
+
+When one account is nearly used up and another has plenty of allowance that
+renews soon, Night Conductor suggests moving **suitable work** to the latter.
+For example: ChatGPT at 24% used and renewing in an hour, with Claude at 81%
+used, produces a suggestion to shift work to ChatGPT. It does not assume the
+models are interchangeable or start any work automatically.
+
+Optional **Working hours** in Settings let you choose your days and start/end
+times. A Friday 02:00 renewal can then have a practical Thursday-evening
+use-by time. The exact provider renewal stays visible. Working hours are
+explicit settings, not a claim that Night Conductor monitors your computer
+activity. Overnight shifts and daylight-saving changes are supported.
+
+Only current, usable readings drive advice. Missing readings and stale data
+are labelled; they never become a guessed 0% or an instruction to spend.
 
 ## What to do with a free reset
 
@@ -64,10 +81,13 @@ Where the resets come from:
 
 - **ChatGPT.** Read from your account through the official Codex app
   (`codex app-server`), each with its own expiry date.
-- **Claude.** Anthropic only shows free resets inside its own apps, so Night
-  Conductor can't see them. It says so plainly and links to your
-  [usage page](https://claude.ai/settings/usage), where you can check and
-  decide.
+- **Claude.** Optionally read the visible Usage page in the Claude desktop
+  app using macOS Accessibility. Enable **Read from the Claude app**, grant
+  Accessibility, then bring Claude → Settings → Usage to the front. No
+  screenshots, cookies, prompts or conversations are saved. Cached reset
+  inventories expire after 24 hours; unknown is different from zero. Without
+  the opt-in, the app links to your [usage page](https://claude.ai/settings/usage).
+  It never impersonates Claude Code to request the free-reset inventory.
 - **Grok.** Grok doesn't report free resets.
 
 ## Four looks
@@ -84,7 +104,7 @@ Pick one in Settings, under Look. Same data and same advice in each.
   <tr>
     <td align="center"><strong>Night Sky</strong><br>A night gradient and a 7-day timeline, each renewal drawn as a moon.</td>
     <td align="center"><strong>Ledger</strong><br>Native macOS. Follows Light and Dark.</td>
-    <td align="center"><strong>Dials</strong><br>Cream, a countdown ring per account, and a "Best move now" card.</td>
+    <td align="center"><strong>Dials</strong><br>Cream, a usage ring per account, and a "Best move now" card.</td>
     <td align="center"><strong>Agenda</strong><br>Monospace. The week's moments in time order.</td>
   </tr>
 </table>
@@ -106,7 +126,7 @@ xattr -dr com.apple.quarantine "/Applications/Night Conductor.app"
 
 Or open System Settings, go to Privacy & Security, and click Open Anyway.
 
-**Or build from source** (no warning at all):
+**Or build from source:**
 
 ```bash
 git clone https://github.com/jkkorn/Night-Conductor.git
@@ -124,8 +144,8 @@ brew install --cask --no-quarantine jkkorn/tap/night-conductor
 ```
 
 Then click the moon in your menu bar. The first time, allow Keychain access
-(click Always Allow) so it can read your Claude usage. That's the only
-permission it asks for.
+(click Always Allow) so it can read your Claude usage. Notifications are
+optional. Accessibility is only needed for the opt-in Claude Usage-page reader.
 
 Launch at login is on by default. Turn it off in Settings if you prefer.
 
@@ -137,9 +157,9 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
   <img src="docs/settings.png" width="330" alt="Settings: look picker, menu bar usage, alerts, launch at login">
 </p>
 
-- **Menu bar.** A ring with your Claude usage for the week. If another account
-  needs attention (running out early, burning fast), it shows that one instead,
-  with its icon.
+- **Menu bar.** A ring with the recommended account's usage, or the account
+  that most needs attention. When neither applies, it shows Claude. Unknown
+  readings show a question mark; old readings are dimmed.
 - **Your usage.** Claude (the same numbers `/usage` shows in Claude Code),
   ChatGPT (from your account, through the Codex app) and Grok (from Grok Bot's
   cached reading). One line each with "% used" and when the week comes back,
@@ -151,30 +171,55 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
 - **Alerts.** A notification when you're burning faster than usual (choose
   Sensitive, Balanced or Relaxed), when you're on track to run out before a
   reset, when a week resets, and the day before a free reset would go unused.
-  Each one is sent once, then it stays quiet.
+  Run-out warnings are limited to once per allowance window, reset reminders
+  to once per grant, and fast-use warnings have a cooldown.
 
 ## Share your week
 
-The share button in Settings renders a card of your week you can drop straight
-into a post.
+**Share** opens a preview of your **My AI week** Story, sized for Instagram
+(1080 × 1920). Choose **Copy image** or **Save image** when you're happy with
+it. Nothing is posted or copied just by opening the preview.
+
+The card shows observed allowance use for each account and days with recorded
+increases. With enough comparable history from both weeks, it highlights a
+change such as “26× my observed ChatGPT allowance use.” It compares the same
+part of each calendar week, not a partial week against a full one. Until then,
+it shows that your history is still taking shape.
+
+These are **allowance percentage points**, not tokens, requests, agent counts
+or productivity. One point means 1% of that plan's allowance. Refills can take
+observed use above 100 points; different plans' points aren't comparable.
+Missing periods and resets are not reconstructed. No prompts, account details,
+project names or file paths appear on the card.
 
 <p align="center">
-  <img src="docs/stat-card.png" width="420" alt="My AI week share card: weekly usage across Claude, ChatGPT and Grok">
+  <img src="docs/weekly-recap.png" width="270" alt="Demo My AI week Story showing a qualified comparison and observed allowance use per account">
 </p>
+<p align="center"><em>Illustrative demo data, not someone's actual usage.</em></p>
 
 There's also a small [Raycast](https://raycast.com) extension in
 [`raycast/`](raycast/) with a menu bar command for live Claude usage.
 
 ## Good to know
 
-- It only reads. No Accessibility permission, no admin password, no keeping
-  your Mac awake. It never starts, resumes or changes anything in another app.
+- No admin password or keeping your Mac awake.
+- The optional Accessibility reader examines only the focused, visible Claude
+  window while Claude is in front. It retains only usage-shaped lines long
+  enough to parse percentages, renewal/reset dates and reset names. Those
+  parsed values and the reading time stay on this Mac. Turning the reader
+  off discards its saved reading, including any read already in flight.
+- Clear history removes usage samples and remembered Claude page data.
+  New observations can be collected afterwards; disable the page reader to
+  stop collecting page data. The app does not collect browsing history or
+  screen recordings.
+- Usage samples stay on your Mac for up to 21 days, capped at 8,000 samples
+  per provider. The same local history powers forecasts and weekly recaps.
 - Your Claude OAuth token is read from the Keychain per request. It's never
   stored or logged.
 - ChatGPT is read by asking the official Codex program, which uses its own
   sign-in. Night Conductor never touches your ChatGPT login.
-- Its usage checks are cached, jittered and rate-floored, so the app stays well
-  clear of triggering a rate limit itself.
+- Usage checks use caching, minimum polling intervals and backoff. Provider
+  rate limits can still occur; the app waits before retrying.
 - It checks GitHub for a newer release on launch and shows an update link in
   Settings. That check is unauthenticated and throttled.
 - Not affiliated with [Conductor](https://conductor.build) or Anthropic, or
@@ -183,9 +228,12 @@ There's also a small [Raycast](https://raycast.com) extension in
 ## FAQ
 
 **Why can't it see my Claude free resets?**
-Anthropic only shows them inside its own apps. Night Conductor could pretend to
-be Claude Code to read them. It doesn't. So it tells you to check, and links to
-the page where you can.
+Turn on **Read from the Claude app** in Settings, allow Accessibility, and
+bring Claude's **Settings → Usage** page to the front. The status in Night
+Conductor explains whether permission or the page is missing. Until it reads
+a complete reset inventory, the count is unknown. Turning it off forgets the
+page data. Public ad-hoc-signed builds may require re-granting Accessibility
+after updates.
 
 **Can it redeem a reset for me?**
 No. It tells you when, and you do it.

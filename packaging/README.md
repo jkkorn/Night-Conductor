@@ -1,85 +1,48 @@
 # Packaging & distribution
 
-Signing only affects the **binaries you ship**; the source stays MIT and
-contributors keep building ad-hoc from source for free. Your account:
-Your Apple ID and Team ID (find the Team ID at developer.apple.com → Membership).
-
-The whole setup is about ten minutes, once. After that, every release is a
-single `./release.sh`.
-
-## Why signing is worth the $99/yr
-
-The app is genuinely held back while it is unsigned, because an ad-hoc
-signature gets a brand new identity on every build:
-
-- **macOS stops warning people.** No "unidentified developer" block and no
-  `xattr -dr com.apple.quarantine` dance. People download, unzip, and open.
-- **The Keychain prompt happens once.** Reading the Claude sign-in is tied to
-  the same stable identity, so clicking "Always Allow" actually holds.
+Source builds remain free and MIT-licensed. Public notarized builds require
+your own Apple Developer membership and **Developer ID Application** certificate.
+An Apple Development certificate is for local development.
 
 ## One-time setup
 
-### 0. Renew the Apple Developer membership
-It is currently expired. Renew it in the **Apple Developer** app (Account →
-Renew), or at developer.apple.com/account, for $99/yr. The certificate in the
-next step cannot be created until the membership is active again.
+1. Check membership at developer.apple.com/account.
+2. In Xcode → Settings → Accounts → your account → Manage Certificates, create
+   a **Developer ID Application** certificate.
+3. Create an app-specific password in your Apple Account, then run
+   `xcrun notarytool store-credentials night-conductor` in your terminal and
+   follow its prompts. Credentials are stored in your Keychain and used to
+   authenticate with Apple. Do not paste them into this repository or chat.
 
-### 1. Create a "Developer ID Application" certificate
-You currently have only an *Apple Development* cert, which can't sign apps for
-distribution outside the App Store. Create the Developer ID one:
+## Prepare and publish
 
-- **Xcode** → Settings → Accounts → select your Apple ID → **Manage
-  Certificates…** → **+** → **Developer ID Application**.
+From `NightConductor`, run `./release.sh`. It builds and notarizes the app,
+verifies the final signature and stapled ticket, requires Gatekeeper acceptance,
+and checks that the ZIP contains the same bundle. It then updates the local
+cask's version and SHA256 from that exact archive. Any failed check stops it.
 
-Confirm it landed:
-```bash
-security find-identity -v -p codesigning | grep "Developer ID Application"
-```
-`build-app.sh` auto-detects it from then on (hardened runtime, timestamp).
+Nothing is published automatically. Review the generated artifact and cask diff,
+run the GitHub release command printed by the script, and copy the reviewed cask
+to `Casks/night-conductor.rb` in the Homebrew tap.
 
-### 2. Store notarytool credentials
-Create an app-specific password at appleid.apple.com → Sign-In and Security →
-App-Specific Passwords. Then store it once (run in your terminal — the
-password never leaves your machine):
-```bash
-xcrun notarytool store-credentials night-conductor \
-  --apple-id <your-apple-id> --team-id <TEAMID> --password <app-specific-password>
-```
+To check an existing artifact without changing anything:
 
-## Cut a release
-```bash
-cd NightConductor
-./release.sh          # build → sign → notarize → staple → zip + print sha256
-```
-Then publish it and wire the cask (the script prints both commands):
-```bash
-gh release create vX.Y.Z "dist/Night-Conductor-X.Y.Z.zip" --generate-notes
-# put version + sha256 into packaging/night-conductor.rb
+```sh
+python3 packaging/release_manifest.py verify \
+  --app "NightConductor/dist/Night Conductor.app" \
+  --archive "NightConductor/dist/Night-Conductor-X.Y.Z.zip" \
+  --cask packaging/night-conductor.rb
 ```
 
-### Confirm it really is notarized
-```bash
-spctl -a -vvv "dist/Night Conductor.app"   # expect: accepted, source=Notarized Developer ID
-```
+Use `--update-cask` explicitly to prepare metadata for another verified archive.
+Rebuilding can change the archive digest, so verify the exact ZIP being uploaded.
 
-### If something goes wrong
-- **"is not Developer ID signed"** from `release.sh`: the cert is not in your
-  keychain. Redo step 1 in Xcode, then check
-  `security find-identity -v -p codesigning`.
-- **Notarization comes back "Invalid":** read the reason with
-  `xcrun notarytool log <submission-id> --keychain-profile night-conductor`.
-- **App fails to launch after signing** (hardened runtime): re-run with a
-  console attached to see the killed entitlement, then add an entitlements
-  file to the `codesign` call in `build-app.sh`. A plain SwiftUI menu bar app
-  like this one normally needs none.
+## If a release is rejected
 
-## Homebrew
-Create a tap repo `jkkorn/homebrew-tap`, add `Casks/night-conductor.rb`
-(from `packaging/night-conductor.rb`). Users then:
-```bash
-brew install --cask jkkorn/tap/night-conductor
-```
+The command that fails is the first thing to investigate. For an Apple
+notarization rejection, inspect `xcrun notarytool log <submission-id>
+--keychain-profile night-conductor`. Do not bypass signature checks or add
+entitlements merely to silence an error.
 
-## Pay-what-you-want (optional, funds the $99/yr cert)
-Keep the app free + open from source; offer the prebuilt notarized download
-as pay-what-you-want (the Ice / Rectangle model).
+CI exercises the verifier and release gates using synthetic bundles and mocked
+Apple commands. It never signs, notarizes, publishes, or accesses credentials.

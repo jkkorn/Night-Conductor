@@ -19,21 +19,52 @@ struct AgendaLook: View {
         let events = state.plannerEvents.filter { $0.date.timeIntervalSinceNow < 60 * 86_400 }.prefix(9)
         VStack(alignment: .leading, spacing: Design.m) {
             Text("night conductor").font(mono).foregroundStyle(Self.lime)
+            WorkPlanningPanel(style: .agenda)
+            if !rows.isEmpty {
+                Text("usage · percent used").font(mono).foregroundStyle(Self.dim)
+            }
             HStack(spacing: Design.m) {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(row.usage.provider.displayName.lowercased()) \(Int(row.usage.weekly.utilization.rounded()))%")
+                        Text((row.status.warningTint != nil ? "! " : "")
+                             + "\(row.usage.provider.displayName.lowercased()) "
+                             + (row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%")
+                             + (row.usage.isOld() && !row.usage.isResetSinceReading ? " (old)" : ""))
                             .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(Self.paper.opacity(0.8))
+                            .foregroundStyle(row.status.warningTint != nil ? Self.amber : Self.paper.opacity(0.8))
                         Capsule().fill(Self.paper.opacity(0.15)).frame(width: 44, height: 3)
                             .overlay(alignment: .leading) {
                                 Capsule().fill(row.status.warningTint != nil ? Self.amber : Self.paper)
-                                    .frame(width: 44 * min(row.usage.weekly.utilization, 100) / 100, height: 3)
+                                    .frame(width: row.usage.isResetSinceReading ? 0 : 44 * min(row.usage.weekly.utilization, 100) / 100, height: 3)
                             }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.usage.isResetSinceReading
+                        ? "\(row.usage.provider.displayName): no reading yet"
+                        : "\(row.usage.provider.displayName): \(UsageWording.used(row.usage.weekly.utilization))"
+                          + (row.status.shortNote.map { ". \($0)" } ?? ""))
                 }
             }
-            if state.signInExpired {
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(Self.dim)
+            if rows.contains(where: { $0.usage.isResetSinceReading }) {
+                Text("? = no reading since renewal").font(mono).foregroundStyle(Self.dim)
+            }
+            ForEach(rows.filter { !$0.usage.freeResets.isEmpty }) { row in
+                let inventory = ResetInventorySummary(resets: row.usage.freeResets)
+                if inventory.count > 0 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(row.usage.provider.displayName) · \(inventory.label)").font(mono)
+                            .foregroundStyle(Self.paper)
+                            .accessibilityLabel("\(row.usage.provider.displayName): \(inventory.accessibilityLabel)")
+                        if let note = inventory.scopeNote {
+                            Text(note).font(mono).foregroundStyle(Self.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            if state.claudeReadingIsStale {
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
                     Text("!").font(mono).foregroundStyle(Self.amber)
                     Text(SignInNotice.sentence.lowercased()).font(mono).foregroundStyle(Self.amber)
@@ -42,9 +73,12 @@ struct AgendaLook: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(SignInNotice.sentence)
             }
-            nowLine
-            if events.isEmpty {
-                Text("nothing scheduled yet. reading your usage…").font(mono).foregroundStyle(Self.dim)
+            if !state.nothingToRead { nowLine }
+            if state.nothingToRead {
+                NothingToReadView().foregroundStyle(Self.paper)
+            } else if events.isEmpty {
+                Text(rows.isEmpty ? "reading your usage…" : "no upcoming events reported")
+                    .font(mono).foregroundStyle(Self.dim)
             }
             ForEach(Array(events)) { event in
                 HStack(alignment: .firstTextBaseline, spacing: Design.m) {
@@ -60,7 +94,8 @@ struct AgendaLook: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if rows.contains(where: { $0.usage.provider == .claude && $0.usage.freeResets.isEmpty }) {
+            if rows.contains(where: { $0.usage.provider == .claude && ($0.usage.freeResets.isEmpty
+                || ResetInventorySummary(resets: $0.usage.freeResets).scopeNote != nil) }) {
                 Link("claude free resets: check in claude ↗", destination: UsageSummary.claudeUsagePage)
                     .font(mono).foregroundStyle(Self.dim)
             }
@@ -94,9 +129,9 @@ struct AgendaLook: View {
     private func line(_ e: PlannerEvent) -> String {
         let name = e.provider.displayName.lowercased()
         switch e.kind {
-        case .weekResets: return "\(name) week resets (\(ResetWatch.short(to: e.date)))"
+        case .weekResets: return "\(name) week renews (\(ResetWatch.short(to: e.date)))"
         case .runsOut: return "\(name) runs out"
-        case .redeemBy: return "use \(name)'s free reset before this"
+        case .redeemBy: return "last moment to use \(name)'s free reset"
         case .resetExpires: return "\(name) free reset expires"
         }
     }
@@ -105,10 +140,12 @@ struct AgendaLook: View {
         guard e.kind == .redeemBy || e.kind == .runsOut,
               let row = rows.first(where: { $0.usage.provider == e.provider }) else { return nil }
         switch row.advice {
+        case .spendThenRedeem where e.kind == .redeemBy && row.likelyUnused:
+            return "likely goes unused at your pace"
         case .spendThenRedeem(_, _, let room) where e.kind == .redeemBy:
             return "spend the \(Int(room.rounded()))% left first"
         case .redeemWhenOut(_, let out, _) where e.kind == .redeemBy:
-            return "you run out \(out.formatted(.dateTime.weekday(.abbreviated)).lowercased()): use it then"
+            return "you run out \(ResetWatch.deadline(out, now: Date()).lowercased()): use it then"
         case .redeemNow where e.kind == .redeemBy:
             return "you're near the limit: use it now"
         case .coverShortfall(_, let n) where e.kind == .runsOut:
@@ -126,7 +163,10 @@ struct AgendaLook: View {
         switch e.kind {
         case .weekResets: return Self.paper
         case .runsOut: return Self.amber
-        case .redeemBy: return Self.lime
+        case .redeemBy:
+            // Calm when the reset will most likely lapse at your pace.
+            let unused = state.plannerRows.first { $0.usage.provider == e.provider }?.likelyUnused ?? false
+            return unused ? Self.paper.opacity(0.8) : Self.lime
         case .resetExpires: return Self.paper.opacity(0.8)
         }
     }

@@ -10,6 +10,8 @@ import Foundation
 enum CodexUsageReader {
     static let tailBytes = 256 * 1024          // a turn's rate_limits is always near the end
     static let maxFileAge: TimeInterval = 8 * 86_400
+    static let maxLogsToRead = 32
+    static let maxDirectoryEntries = 20_000
 
     static var defaultSessionsDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
@@ -21,42 +23,59 @@ enum CodexUsageReader {
 
     /// The newest reading across recent session logs, or nil.
     static func read(sessionsDir: URL = defaultSessionsDir, now: Date = Date()) -> ProviderUsage? {
-        guard let newest = newestLog(in: sessionsDir, now: now) else { return nil }
-        return SafeFile.readTail(newest, maxBytes: tailBytes).flatMap(latestUsage(inTail:))
+        // A newly opened session may not have a token_count yet. Its fresh
+        // mtime must not hide the most recent reading in another session.
+        return recentLogs(in: sessionsDir, now: now)
+            .compactMap { url in
+                SafeFile.readTail(url, maxBytes: tailBytes)
+                    .flatMap { latestUsage(inTail: $0, now: now) }
+            }
+            .max { $0.readAt < $1.readAt }
     }
 
     /// Newest `.jsonl` by modification time, skipping symlinks and anything
     /// that resolves outside `root`, and files older than `maxFileAge`.
     static func newestLog(in root: URL, now: Date) -> URL? {
+        recentLogs(in: root, now: now).first
+    }
+
+    private static func recentLogs(in root: URL, now: Date) -> [URL] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
         guard let walker = FileManager.default.enumerator(
             at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
-        ) else { return nil }
-        var best: (url: URL, date: Date)?
-        for case let url as URL in walker where url.pathExtension == "jsonl" {
+        ) else { return [] }
+        var recent: [(url: URL, date: Date)] = []
+        var visited = 0
+        for case let url as URL in walker {
+            visited += 1
+            guard visited <= maxDirectoryEntries else { break }
+            guard url.pathExtension == "jsonl" else { continue }
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isRegularFile == true, values.isSymbolicLink != true,
                   let modified = values.contentModificationDate,
                   now.timeIntervalSince(modified) <= maxFileAge,
+                  modified <= now.addingTimeInterval(5 * 60),
                   SafeFile.isInside(url, root: root)
             else { continue }
-            if best.map({ modified > $0.date }) ?? true { best = (url, modified) }
+            recent.append((url, modified))
+            recent.sort { $0.date > $1.date }
+            if recent.count > maxLogsToRead { recent.removeLast() }
         }
-        return best?.url
+        return recent.map(\.url)
     }
 
     /// Scan a log tail from the end for the last line carrying rate limits.
-    static func latestUsage(inTail data: Data) -> ProviderUsage? {
+    static func latestUsage(inTail data: Data, now: Date = Date()) -> ProviderUsage? {
         // Lossy decode: a tail can start mid-codepoint; only the first
         // (partial) line is affected and it's skipped by the JSON parse.
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
-            if let usage = parseLine(String(line)) { return usage }
+            if let usage = parseLine(String(line), now: now) { return usage }
         }
         return nil
     }
 
-    static func parseLine(_ line: String) -> ProviderUsage? {
+    static func parseLine(_ line: String, now: Date = Date()) -> ProviderUsage? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let payload = object["payload"] as? [String: Any],
               (payload["type"] as? String) == "token_count",
@@ -65,9 +84,9 @@ enum CodexUsageReader {
         // Pick the longest window as "weekly" (today that's the only one).
         let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
         guard let weekly = windows.max(by: { minutes($0) < minutes($1) }),
-              let used = (weekly["used_percent"] as? NSNumber)?.doubleValue
+              let used = SafeFile.finiteNumber(weekly["used_percent"]),
+              let readAt = SafeFile.validatedReadAt((object["timestamp"] as? String).flatMap(ISO.parse), now: now)
         else { return nil }
-        let readAt = SafeFile.plausibleReadAt((object["timestamp"] as? String).flatMap(ISO.parse))
         // Judged against when the reading was taken: an old log's reset may
         // already be past, but never decades off.
         let resets = SafeFile.plausibleReset(

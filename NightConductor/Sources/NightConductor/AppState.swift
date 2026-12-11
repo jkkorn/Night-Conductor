@@ -12,14 +12,24 @@ final class AppState: ObservableObject {
     @Published var activity: [String] = []
     @Published var lastTick: Date?
     @Published var update: UpdateChecker.Release?   // set when a newer release exists
+    @Published var updateCheckFailed = false
     @Published var signInExpired = false             // Claude Code token expired: tell the user
     // Every AI subscription we can read (Claude, ChatGPT, Grok) plus the
     // forecast for each. Maintained in AppState+Budgets.swift.
     @Published var providers: [ProviderUsage] = []
     @Published var assessments: [ProviderID: BurnAssessment] = [:]
     @Published var otherAITools: [String] = []
+    /// Set after the first full read, so "nothing found" can be told apart
+    /// from "still reading".
+    @Published var hasReadOnce = false
+    @Published var workSchedule: WorkSchedule? = WorkScheduleSettings.load()
+    @Published var claudePageStatus = ClaudeUsagePage.lastStatus
     var lastLocalProviderRead: Date?
     var cachedLocalProviders: [ProviderUsage] = []
+    var budgetsRefreshInProgress = false
+    var pageReadInProgress = false
+    var historyGeneration = 0
+    var historyClearedAt: Date?
     lazy var sampleLog: UsageSampleLog = isScreenshot ? UsageSampleLog() : UsageSampleLog.load()
 
     static let tick: TimeInterval = 60
@@ -31,6 +41,8 @@ final class AppState: ObservableObject {
     nonisolated static let staleRetryGap: TimeInterval = 120 // stale + backed off: retry at most this often
 
     private var loop: Task<Void, Never>?
+    private var pageLoop: Task<Void, Never>?
+    private var usageRefreshInProgress = false
     private var lastUsageFetchAt: Date?
     private var lastUsageAttemptAt: Date?  // every attempt (success or fail), to floor the rate
     private var usageBackoffUntil: Date?   // set on a 429, grows exponentially
@@ -38,15 +50,19 @@ final class AppState: ObservableObject {
     private var usageJitter: Double = 0     // randomized offset so polls desync
     let isScreenshot: Bool  // true: inert demo state; never hit the live API
 
-    init(forScreenshots: Bool = false) {
+    init(forScreenshots: Bool = false, startAutomatically: Bool = true) {
         isScreenshot = forScreenshots
         if forScreenshots { return } // inert state; data injected by caller
+        if let cleared = UserDefaults.standard.object(forKey: LocalHistory.cutoffKey) as? Date {
+            historyClearedAt = min(cleared, Date())
+        }
         usageJitter = Double(Int.random(in: 0...45)) // desync the very first poll too
-        start()
+        if startAutomatically { start() }
     }
 
     func start() {
         loop?.cancel()
+        pageLoop?.cancel()
         LoginItem.ensureDefaultOnFirstLaunch()
         LocalHistory.removeLegacyKeysOnce()
         Task { [weak self] in await self?.checkForUpdates() } // notify if a newer release exists
@@ -55,6 +71,14 @@ final class AppState: ObservableObject {
                 await self?.refreshUsage(force: false)
                 self?.lastTick = Date()
                 try? await Task.sleep(for: .seconds(Self.tick))
+            }
+        }
+        // Page reads have their own cadence: a slow network or account check
+        // must not delay a page the user has deliberately brought to the front.
+        pageLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshClaudePage()
+                try? await Task.sleep(for: .seconds(5))
             }
         }
     }
@@ -70,7 +94,11 @@ final class AppState: ObservableObject {
             return
         }
         UserDefaults.standard.set(now, forKey: "lastUpdateCheck")
-        guard let latest = await UpdateChecker.fetchLatest() else { return }
+        guard let latest = await UpdateChecker.fetchLatest() else {
+            updateCheckFailed = true
+            return
+        }
+        updateCheckFailed = false
         update = UpdateChecker.isNewer(latest.version, than: UpdateChecker.currentVersion)
             ? latest : nil
     }
@@ -82,7 +110,11 @@ final class AppState: ObservableObject {
     /// enough to act on.
     @discardableResult
     func refreshUsage(force: Bool) async -> Bool {
+        guard !isScreenshot, !usageRefreshInProgress else { return usageIsFresh() }
+        usageRefreshInProgress = true
+        defer { usageRefreshInProgress = false }
         let now = Date()
+        invalidateExpiredReadings(now: now)
         let inBackoff = (usageBackoffUntil.map { now < $0 }) ?? false
         let age = now.timeIntervalSince(lastUsageFetchAt ?? .distantPast)
         let attemptAge = now.timeIntervalSince(lastUsageAttemptAt ?? .distantPast)
@@ -115,7 +147,7 @@ final class AppState: ObservableObject {
             }
         }
         await refreshBudgets() // the Claude meter tracks the fresh reading at once
-        return usageIsFresh(now)
+        return usageIsFresh()
     }
 
     /// Whether to attempt a usage fetch. The 429 backoff throttles polling of
@@ -151,6 +183,33 @@ final class AppState: ObservableObject {
     func usageIsFresh(_ now: Date = Date()) -> Bool {
         guard usage != nil, let at = lastUsageFetchAt else { return false }
         return now.timeIntervalSince(at) <= Self.usageStaleAfter
+    }
+
+    /// Expiry is local knowledge. Hide a previous week's number immediately,
+    /// before waiting for a network request or a Keychain prompt to finish.
+    func invalidateExpiredReadings(now: Date) {
+        providers = providers.map { $0.normalized(now: now) }
+        for usage in providers where !usage.canUseForPlanning(now: now) {
+            assessments[usage.provider] = .unknown
+        }
+    }
+
+    var workRecommendation: WorkRecommendation? {
+        WorkPlanner.recommendation(usages: providers, assessments: assessments,
+                                   schedule: workSchedule, now: Date(), calendar: .current)
+    }
+
+    func workingHoursChanged() {
+        UserDefaults.standard.set("custom", forKey: WorkScheduleSettings.sourceKey)
+        workSchedule = WorkScheduleSettings.load()
+        let now = Date()
+        let threshold = AlertSettings.fromDefaults().sensitivity.threshold
+        assessments = Dictionary(uniqueKeysWithValues: providers.map { usage in
+            let base = BurnForecast.assess(usage: usage, samples: sampleLog.samples(for: usage.provider),
+                                           now: now, threshold: threshold)
+            return (usage.provider, WorkingPace.assess(usage: usage, base: base, schedule: workSchedule,
+                                                       now: now, calendar: .current))
+        })
     }
 
     func log(_ message: String) {

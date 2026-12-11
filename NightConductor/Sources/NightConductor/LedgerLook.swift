@@ -36,31 +36,40 @@ struct LedgerLook: View {
                 Text("Night Conductor").font(.headline)
                 Spacer()
                 if let next = state.nextRenewal {
-                    Text("Next reset: \(next.provider.displayName) \(ResetWatch.countdown(to: next.date, now: Date()))")
+                    Text("\(next.provider.displayName) renews \(ResetWatch.countdown(to: next.date, now: Date()))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.bottom, Design.m)
 
-            if state.signInExpired { signInNotice.padding(.bottom, Design.m) }
+            WorkPlanningPanel(style: .ledger)
+                .padding(.bottom, state.workRecommendation == nil && state.workSchedule == nil ? 0 : Design.m)
+            if state.claudeReadingIsStale { signInNotice.padding(.bottom, Design.m) }
 
+            if !rows.isEmpty {
             HStack {
                 Text("Account").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Used").frame(width: usedWidth, alignment: .leading)
-                Text("Resets").frame(width: resetsWidth, alignment: .leading)
+                Text("Renews").frame(width: resetsWidth, alignment: .leading)
             }
             .font(.caption).foregroundStyle(.secondary)
             .padding(.bottom, Design.xs)
             Divider()
+            }
 
             if rows.isEmpty {
-                Text("Reading your usage…").font(.callout).foregroundStyle(.secondary)
-                    .padding(.vertical, Design.m)
+                Group {
+                    if state.nothingToRead { NothingToReadView() }
+                    else { Text("Reading your usage…").font(.callout).foregroundStyle(.secondary) }
+                }
+                .padding(.vertical, Design.m)
             }
             ForEach(rows) { row in
                 ledgerRow(row)
                 Divider().opacity(0.6)
             }
+            AllowanceScopeNote(providers: state.providers)
+                .foregroundStyle(.secondary).padding(.top, Design.s)
             if !rows.isEmpty { freeResets(rows) }
 
             Divider().padding(.vertical, Design.m)
@@ -79,7 +88,7 @@ struct LedgerLook: View {
             .padding(Design.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Self.amberText.opacity(0.4)))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Self.amberText.opacity(0.4)) }
             .accessibilityElement(children: .combine)
     }
 
@@ -89,14 +98,24 @@ struct LedgerLook: View {
                 .padding(.top, Design.l).padding(.bottom, Design.s)
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
+                    let inventory = ResetInventorySummary(resets: row.usage.freeResets)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(row.usage.provider.displayName): \(row.usage.freeResetsAvailable > 0 ? "\(row.usage.freeResetsAvailable) available" : "none visible")")
+                        Text(inventory.count > 0
+                             ? "\(row.usage.provider.displayName): \(inventory.label)"
+                             : "\(row.usage.provider.displayName) free resets")
                             .font(.callout)
+                            .accessibilityLabel(inventory.count > 0
+                                ? "\(row.usage.provider.displayName): \(inventory.accessibilityLabel)"
+                                : "\(row.usage.provider.displayName) free resets")
+                        if let note = inventory.scopeNote {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text(FreeResetLine.text(row))
                             .font(.caption)
-                            .foregroundStyle(row.advice.isActionable ? Self.amberText : .secondary)
+                            .foregroundStyle(row.urgent ? Self.amberText : row.wantsAction ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
+                        if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
                             Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)
                         }
                     }
@@ -105,7 +124,7 @@ struct LedgerLook: View {
             .padding(Design.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)) }
     }
 
     @ViewBuilder
@@ -115,20 +134,20 @@ struct LedgerLook: View {
             HStack(alignment: .firstTextBaseline) {
                 HStack(spacing: Design.xs) {
                     Text(row.usage.provider.displayName).font(.callout).bold()
-                    if let plan = row.usage.plan {
+                    if let plan = row.usage.plan, !plan.localizedCaseInsensitiveContains(row.usage.provider.displayName) {
                         Text(plan).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(row.usage.isResetSinceReading ? "?" : "\(Int(row.usage.weekly.utilization.rounded()))%")
+                Text(row.usage.isResetSinceReading ? "?" : "\(SafeNumber.int(row.usage.weekly.utilization))%")
                     .font(.callout.monospacedDigit()).bold()
                     .frame(width: usedWidth, alignment: .leading)
                 Group {
                     if let r = row.usage.weekly.resetsAt {
-                        Text("\(r.formatted(.dateTime.weekday(.abbreviated).hour().minute())) ")
-                            + Text(ResetWatch.short(to: r)).foregroundColor(.secondary)
+                        let rel = Text("· " + ResetWatch.short(to: r)).foregroundStyle(.secondary)
+                        Text("\(r.formatted(.dateTime.weekday(.abbreviated).hour().minute())) \(rel)")
                     } else {
-                        Text("Not reported").foregroundColor(.secondary)
+                        Text("Not reported").foregroundStyle(.secondary)
                     }
                 }
                 .font(.caption.monospacedDigit())
@@ -139,24 +158,28 @@ struct LedgerLook: View {
             GeometryReader { geo in
                 Capsule().fill(Color.primary.opacity(0.1))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(warn ?? .accentColor)
-                            .frame(width: geo.size.width * min(row.usage.weekly.utilization, 100) / 100)
+                        Capsule().fill(warn ?? (row.usage.isOld() ? Color.secondary : .accentColor))
+                            .frame(width: row.usage.isResetSinceReading ? 0 : geo.size.width * min(max(row.usage.weekly.utilization, 0), 100) / 100)
                     }
             }
             .frame(height: 3)
+            if let note = row.status.shortNote {
+                Label(note, systemImage: row.status.symbol)
+                    .font(.caption).foregroundStyle(Self.textTint(warn) ?? .secondary)
+            }
             if row.usage.provider == .claude, let scoped = state.usage?.scopedWeekly {
                 HStack {
                     Text(scoped.modelName).font(.caption).padding(.leading, Design.l)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(Int(scoped.window.utilization.rounded()))%")
+                    Text(scoped.window.resetsAt.map { $0 <= Date() } == true
+                         ? "?" : "\(SafeNumber.int(scoped.window.utilization))%")
                         .font(.caption.monospacedDigit()).frame(width: usedWidth, alignment: .leading)
-                    Text("same week").font(.caption).foregroundStyle(.secondary)
+                    Text(UsageSummary.showsOwnReset(scoped.window.resetsAt, weekly: row.usage.weekly.resetsAt)
+                         ? (scoped.window.resetsAt?.formatted(.dateTime.weekday(.abbreviated).hour().minute()) ?? "")
+                         : "same renewal")
+                        .font(.caption).foregroundStyle(.secondary)
                         .frame(width: resetsWidth, alignment: .leading)
                 }
-            }
-            if let note = row.status.shortNote {
-                Label(note, systemImage: row.status.symbol)
-                    .font(.caption).foregroundStyle(Self.textTint(warn) ?? .secondary)
             }
         }
         .padding(.vertical, Design.s)

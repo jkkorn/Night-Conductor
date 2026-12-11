@@ -34,6 +34,12 @@ struct PlannerRow: Identifiable {
     var id: ProviderID { usage.provider }
     var runsOutAt: Date? { assessment.runsOutAt }
     var status: PaceStatus { .of(usage, assessment) }
+    /// The free reset will most likely lapse at your pace: say so, calmly.
+    var likelyUnused: Bool { ResetPlanner.likelyUnused(advice, usage: usage, now: Date()) }
+    /// Worth acting on now (not a tip you can't follow).
+    var wantsAction: Bool { advice.isActionable && !likelyUnused }
+    /// Act within two days.
+    var urgent: Bool { wantsAction && ResetPlanner.needsAttentionSoon(advice, now: Date()) }
 }
 
 @MainActor
@@ -53,8 +59,18 @@ extension AppState {
 
     /// The single most useful thing to do right now, if anything.
     var bestMove: PlannerRow? {
-        plannerRows.filter(\.advice.isActionable).max { Self.rank($0.advice) < Self.rank($1.advice) }
+        plannerRows.filter(\.wantsAction).max { Self.rank($0.advice) < Self.rank($1.advice) }
     }
+
+    /// The expired sign-in only matters while Claude's numbers really come
+    /// from that stale reading; a fresher read of Claude's own Usage page
+    /// replaces them.
+    var claudeReadingIsStale: Bool {
+        signInExpired && providers.first { $0.provider == .claude }?.source != "Claude app"
+    }
+
+    /// Read everything once and found nothing to show.
+    var nothingToRead: Bool { hasReadOnce && providers.isEmpty }
 
     /// The soonest weekly renewal, for headers.
     var nextRenewal: (provider: ProviderID, date: Date)? {
@@ -70,7 +86,7 @@ extension AppState {
         case .atLimit: return 4
         case .spendThenRedeem: return 3
         case .coverShortfall: return 2
-        case .keep, .none: return 0
+        case .keep, .none, .readingUnavailable: return 0
         }
     }
 }
@@ -80,12 +96,25 @@ extension AppState {
 enum FreeResetLine {
     static func text(_ row: PlannerRow, now: Date = Date()) -> String {
         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
-            return ResetWatch.freeResetNote(provider: .claude, available: 0)
+            guard ClaudeUsagePage.isEnabled else { return ResetWatch.freeResetNote(provider: .claude, available: 0) }
+            // Say the one thing that's actually missing.
+            if !ClaudeUsagePage.isTrusted {
+                return "One step left: in Night Conductor's Settings, click \u{201C}Allow Accessibility\u{201D}."
+            }
+            if let page = ClaudeUsagePage.stored(now: now), page.inventoryIsFresh {
+                return "No free resets on Claude's Usage page at \(page.readAt.formatted(date: .omitted, time: .shortened))."
+            }
+            return "Bring Claude's Settings → Usage to the front to read your free resets."
         }
         if row.usage.provider == .grok, row.usage.freeResets.isEmpty {
             return ResetWatch.freeResetNote(provider: .grok, available: 0)
         }
-        return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now)
+        if case .keep(_, let next) = row.advice {
+            guard let next else { return "Expiry not reported. Check the provider before using a reset." }
+            let countdown = next.timeIntervalSince(now) < 48 * 3600 ? " (\(ResetWatch.countdown(to: next, now: now)))" : ""
+            return "Next expires \(next.formatted(.dateTime.month(.abbreviated).day().hour().minute()))\(countdown)."
+        }
+        return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage)
     }
 }
 
@@ -94,6 +123,7 @@ enum FreeResetLine {
 struct PopoverFooter: View {
     @EnvironmentObject var state: AppState
     @Binding var showSettings: Bool
+    @State private var shareFailed = false
 
     var body: some View {
         VStack(spacing: Design.m) {
@@ -104,15 +134,24 @@ struct PopoverFooter: View {
                     showSettings.toggle()
                 }
                 .accessibilityIdentifier("settingsButton")
+                ToolbarTextButton(systemName: "square.and.arrow.up", label: "Share", isOn: false) {
+                    shareFailed = !WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                }
+                .help("Preview your AI week; nothing is shared automatically")
+                .accessibilityIdentifier("weeklyRecapButton")
                 Spacer()
                 if let tick = state.lastTick {
-                    Text("Updated \(tick.formatted(date: .omitted, time: .shortened))")
+                    Text("\(state.providers.isEmpty ? "Checked" : "Updated") \(tick.formatted(date: .omitted, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                 }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .controlSize(.small)
+            }
+            if shareFailed {
+                Text("The weekly preview could not be created. Please try again.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -135,8 +174,8 @@ struct LookPicker: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
                     .background(on ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.06),
                                 in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1))
+                    .overlay { RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(look.label) look")
@@ -171,30 +210,114 @@ struct SettingsPage: View {
 }
 
 /// Keeps the popover on screen: it sizes to its content, up to the screen's
-/// usable height, and scrolls beyond that. Offscreen renders skip the cap.
+/// usable height, and scrolls beyond that. The height is settled in the
+/// first layout pass (`ViewThatFits`), never measured afterwards: a later
+/// resize makes macOS move the menu bar window off its anchor.
 struct FitToScreen: ViewModifier {
     var enabled = true
-    @State private var contentHeight: CGFloat = 0
+    @State private var height: CGFloat = 0
 
     static var limit: CGFloat {
         // Test hook for offscreen renders: pretend the screen is this tall.
         if let forced = ProcessInfo.processInfo.environment["NC_FIT_LIMIT"].flatMap(Double.init) {
             return CGFloat(forced)
         }
-        let visible = NSScreen.main?.visibleFrame.height ?? 800
+        // The screen the popover opens on: the one under the pointer (you
+        // just clicked the menu bar there), not the one with the key window.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let visible = screen?.visibleFrame.height ?? 800
         return max(360, visible - 24)
     }
 
     func body(content: Content) -> some View {
         if enabled {
-            ScrollView(.vertical) {
-                content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            // Plain content when it fits (so the window keeps resizing to it
+            // as the look or the data changes), a scroll area only when it's
+            // taller than the screen. Decided in one layout pass.
+            ExactHeight(limit: Self.limit) {
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView(.vertical) { content }
+                        .scrollIndicators(.automatic)
+                        .frame(height: Self.limit)
+                }
             }
-            .scrollIndicators(.automatic)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: contentHeight > 0 ? min(contentHeight, Self.limit) : nil)
+            // The menu bar window doesn't follow its content on its own (it
+            // kept an old look's height, with the new look floating in the
+            // middle), so set its height whenever the content's changes.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .background(WindowHeight(height: height))
         } else {
             content
         }
+    }
+}
+
+/// Proposes at most `limit` of height to its child and reports exactly the
+/// size the child takes, never more: the menu bar window sizes to this, so
+/// it can't stretch it or keep an old size.
+struct ExactHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: limit))
+        return CGSize(width: size.width, height: min(size.height, limit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// Sizes the hosting window to `height`, keeping its top edge where it is
+/// (right under the menu bar). macOS keeps the bottom edge when a window
+/// is resized, which is what once made the popover drift down the screen.
+/// Applied when the height changes and again every time the window is
+/// shown, since a change made while it was hidden would otherwise be lost.
+struct WindowHeight: NSViewRepresentable {
+    let height: CGFloat
+
+    func makeNSView(context: Context) -> SizingView { SizingView() }
+
+    func updateNSView(_ view: SizingView, context: Context) {
+        view.target = height
+        view.apply()
+    }
+
+    final class SizingView: NSView {
+        var target: CGFloat = 0
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification,
+                         NSWindow.didResizeNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+                    [weak self] _ in self?.apply()
+                })
+            }
+            apply()
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.target > 0, let window = self.window else { return }
+                let current = window.contentLayoutRect.height
+                guard abs(current - self.target) > 0.5 else { return }
+                var frame = window.frame
+                let top = frame.maxY
+                frame.size.height = self.target + (frame.height - current)
+                frame.origin.y = top - frame.size.height
+                window.setFrame(frame, display: true, animate: false)
+            }
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }

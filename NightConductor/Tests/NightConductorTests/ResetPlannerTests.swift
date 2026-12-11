@@ -100,8 +100,21 @@ final class ResetPlannerTests: XCTestCase {
         let r = reset("a", expiresIn: 2 * day)
         let s = ResetPlanner.sentence(.spendThenRedeem(reset: r, deadline: r.expiresAt!, roomLeft: 40), provider: .chatgpt, now: now)
         XCTAssertTrue(s.contains("40%"), s)
-        XCTAssertTrue(s.contains("20% a day"), s)
+        XCTAssertTrue(s.contains("in 2d"), s)
+        XCTAssertFalse(s.contains("% a day"), s)
         XCTAssertFalse(s.contains("\u{2014}"), "no em dashes")
+    }
+
+    func testOvernightRedeemByCopyKeepsExpiryDistinctAndAvoidsDailyTarget() {
+        let renewal = now.addingTimeInterval(10 * 3600)
+        let r = reset("overnight", expiresIn: 24 * 3600)
+        let advice = advise(usage(77, resetsIn: 10 * 3600, resets: [r]))
+        XCTAssertEqual(advice, .spendThenRedeem(reset: r, deadline: renewal, roomLeft: 23))
+        let copy = ResetPlanner.sentence(advice, provider: .chatgpt, now: now)
+        XCTAssertTrue(copy.contains("in 10h"), copy)
+        XCTAssertTrue(copy.contains(renewal.formatted(.dateTime.weekday(.abbreviated).hour().minute())), copy)
+        XCTAssertTrue(copy.contains("expires \(r.expiresAt!.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"), copy)
+        XCTAssertFalse(copy.contains("% a day"), copy)
     }
 
     func testAgendaIsSortedAndIncludesExpiries() {
@@ -158,7 +171,7 @@ final class PlannerReviewFixTests: XCTestCase {
         let s = ResetPlanner.sentence(a, provider: .chatgpt, now: now)
         let expiryText = expires.formatted(.dateTime.weekday(.abbreviated).hour().minute())
         XCTAssertTrue(s.contains("expires \(expiryText)"), s)
-        XCTAssertTrue(s.contains("soon after your week renews"), s)
+        XCTAssertTrue(s.contains("just after your week renews"), s)
     }
 
     // #3: no known renewal (old cached reading): a far-off reset isn't urgent.
@@ -192,7 +205,7 @@ final class PlannerReviewFixTests: XCTestCase {
 
     // #7: at the limit with no known renewal is not "nothing to do".
     func testAtLimitWithUnknownRenewal() {
-        let r = FreeReset(id: "a", title: "x", expiresAt: now.addingTimeInterval(30 * day))
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: now.addingTimeInterval(30 * day))
         let a = ResetPlanner.advice(for: usage(100, resetsIn: nil, resets: [r]), runsOutAt: nil, now: now)
         XCTAssertEqual(a, .atLimit(wait: nil, count: 1))
         XCTAssertEqual(ResetPlanner.sentence(a, provider: .chatgpt, now: now), "At the limit. A free reset would get you going now.")
@@ -277,5 +290,38 @@ final class MenuBarReadingTests: XCTestCase {
 
     func testDayOldReadingIsDimmed() {
         XCTAssertTrue(MenuBarReading.of(claude(42, resetsIn: 3 * 86_400, readAgo: 2 * 86_400), signInExpired: false, now: now).isDimmed)
+    }
+}
+
+/// design-review FINDING-002: advice must fit the user's real pace.
+final class RealisticAdviceTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let day: TimeInterval = 86_400
+
+    // The live case: 23% used 5.3 days in (about 4% a day); 77% left with 1.7
+    // days to go would need 46% a day. Say it will likely go unused.
+    func testUnreachableSpendSaysLikelyUnused() {
+        let renews = now.addingTimeInterval(1.7 * day)
+        var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
+                              weekly: UsageWindow(utilization: 23, resetsAt: renews), readAt: now)
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: renews.addingTimeInterval(2.4 * day))
+        u.freeResets = [r]
+        let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
+        let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
+        XCTAssertTrue(s.contains("likely go unused"), s)
+        XCTAssertTrue(s.contains("4% a day"), s)
+        XCTAssertFalse(s.contains("46% a day"), s)
+    }
+
+    // A reachable target keeps the plain spend-then-redeem advice.
+    func testReachableSpendKeepsThePlan() {
+        let renews = now.addingTimeInterval(3 * day)
+        var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
+                              weekly: UsageWindow(utilization: 70, resetsAt: renews), readAt: now)
+        u.freeResets = [FreeReset(id: "a", title: "Full reset", expiresAt: renews)]
+        let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
+        let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
+        XCTAssertTrue(s.contains("30% available"), s)
+        XCTAssertFalse(s.contains("unused"), s)
     }
 }

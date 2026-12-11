@@ -10,7 +10,12 @@ struct StatCard: View {
 
     /// Readings we actually have. A window that reset since its last reading
     /// is unknown, so it's left off rather than shown as 0%.
-    private var shown: [ProviderUsage] { providers.filter { !$0.isResetSinceReading } }
+    private var shown: [ProviderUsage] { Self.currentReadings(providers, now: asOf) }
+
+    static func currentReadings(_ providers: [ProviderUsage], now: Date) -> [ProviderUsage] {
+        providers.map { $0.normalized(now: now) }
+            .filter { !$0.isResetSinceReading && !$0.isOld(now: now) }
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -29,7 +34,7 @@ struct StatCard: View {
                     .foregroundStyle(.white)
                     .padding(.top, 14).padding(.bottom, 16)
                 if shown.isEmpty {
-                    Text("No usage readings yet").font(.title3).foregroundStyle(.white.opacity(0.8))
+                    Text("No current usage readings").font(.title3).foregroundStyle(.white.opacity(0.8))
                 } else {
                     VStack(spacing: 16) {
                         ForEach(shown) { StatCardRow(usage: $0) }
@@ -48,9 +53,8 @@ struct StatCard: View {
     }
 }
 
-private struct StatCardRow: View {
-    let usage: ProviderUsage
-
+@MainActor
+enum ShareProviderIcon {
     /// The app icon drawn into a plain bitmap first. Handing ImageRenderer the
     /// system's layered icon washes out the entire card.
     static func flatIcon(_ provider: ProviderID, points: CGFloat) -> CGImage? {
@@ -68,9 +72,14 @@ private struct StatCardRow: View {
         return rep.cgImage
     }
 
+}
+
+private struct StatCardRow: View {
+    let usage: ProviderUsage
+
     var body: some View {
         HStack(spacing: 14) {
-            if let icon = Self.flatIcon(usage.provider, points: 30) {
+            if let icon = ShareProviderIcon.flatIcon(usage.provider, points: 30) {
                 Image(decorative: icon, scale: 2).resizable().frame(width: 30, height: 30)
             } else {
                 ProviderIcon(provider: usage.provider, size: 30)
@@ -78,11 +87,11 @@ private struct StatCardRow: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(usage.provider.displayName).font(.title3).bold().foregroundStyle(.white)
-                    if let plan = usage.plan {
+                    if let plan = usage.plan, plan != "Grok Bot Plan" {
                         Text(plan).font(.callout).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
-                    Text("\(SafeNumber.int(usage.weekly.utilization))%")
+                    Text("\(SafeNumber.int(usage.weekly.utilization))% used")
                         .font(.system(.title2, design: .rounded)).bold().monospacedDigit()
                         .foregroundStyle(.white)
                 }
@@ -127,12 +136,30 @@ enum StatCardExporter {
         return (try? png.write(to: url, options: [.atomic])) != nil
     }
 
-    /// Render this week's real usage to ~/Downloads and reveal it.
-    static func share(providers: [ProviderUsage], now: Date = Date()) {
-        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-        guard let url = uniqueDestination(in: downloads, now: now) else { return }
-        if render(providers: providers, asOf: now, to: url) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+    /// Render this week's real usage, copy the image to the clipboard, and
+    /// open it in Preview (to save or share). Written to the app's own
+    /// temporary folder: writing to Downloads needs a macOS permission a
+    /// menu bar app can't reliably ask for, which made this silently fail.
+    /// Returns what happened, for the button to say.
+    @discardableResult
+    static func share(providers: [ProviderUsage], now: Date = Date()) -> String {
+        guard !StatCard.currentReadings(providers, now: now).isEmpty else {
+            return "Nothing current to share. Refresh a usage reading first."
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NightConductor", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let url = uniqueDestination(in: folder, now: now),
+              render(providers: providers, asOf: now, to: url),
+              let image = NSImage(contentsOf: url)
+        else { return "Couldn't make the image. Try again in a moment." }
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.writeObjects([image])
+        let opened = NSWorkspace.shared.open(url)
+        switch (copied, opened) {
+        case (true, true): return "Copied to your clipboard and opened in your image viewer."
+        case (true, false): return "Copied to your clipboard. Paste it into an image editor to save."
+        case (false, true): return "Opened in your image viewer. The clipboard couldn't be updated."
+        case (false, false): return "Image created, but couldn't open or copy it. Try again."
         }
     }
 

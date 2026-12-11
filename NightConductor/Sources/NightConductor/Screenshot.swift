@@ -19,11 +19,23 @@ enum Screenshotter {
         app.finishLaunching()
 
         NightSkyView.hourOverride = hour // docs default to night (23)
-        // The look is read through @AppStorage, so set it for the render and
-        // put the user's own choice back when we're done.
-        let previousLook = UserDefaults.standard.object(forKey: Look.key)
-        defer { UserDefaults.standard.set(previousLook, forKey: Look.key) }
-        if let look { UserDefaults.standard.set(look, forKey: Look.key) }
+        // A process-local override lets @AppStorage see the demo look without
+        // ever changing the running app's preferences, even if rendering fails.
+        let defaults = UserDefaults.standard
+        let previousArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var arguments = previousArguments
+        if let look { arguments[Look.key] = look }
+        arguments[ClaudeUsagePage.enabledKey] = false
+        arguments[WorkScheduleSettings.enabledKey] = false
+        if showSettings && stateName == "workHours" {
+            arguments[WorkScheduleSettings.enabledKey] = true
+            arguments[WorkScheduleSettings.startHourKey] = 9
+            arguments[WorkScheduleSettings.endHourKey] = 17
+            arguments[WorkScheduleSettings.weekdaysKey] = WorkScheduleSettings.defaultDays
+            arguments[WorkScheduleSettings.sourceKey] = "assumed"
+        }
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        defer { defaults.setVolatileDomain(previousArguments, forName: UserDefaults.argumentDomain) }
         let state = demoState(stateName)
         let root = MenuView(showSettings: showSettings)
             .environmentObject(state)
@@ -59,7 +71,7 @@ enum Screenshotter {
 
     private static func renderHosting(_ rootView: some View, to path: String) {
         let hosting = NSHostingView(rootView: rootView)
-        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.appearance = NSApplication.shared.appearance
         hosting.frame = NSRect(x: 0, y: 0, width: 340, height: 900)
 
         let window = NSWindow(
@@ -69,7 +81,7 @@ enum Screenshotter {
             defer: false
         )
         window.contentView = hosting
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSApplication.shared.appearance
         window.isOpaque = true
         window.backgroundColor = NSColor.windowBackgroundColor
         window.orderFrontRegardless()
@@ -170,12 +182,76 @@ enum Screenshotter {
         ]
         // Edge states, so every look can be checked where real users land.
         switch name {
+        case "freshWeek":
+            let renewal = now.addingTimeInterval(7 * 86_400)
+            var claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                                      weekly: UsageWindow(utilization: 0, resetsAt: renewal), readAt: now)
+            claude.freeResets = (1...3).map {
+                FreeReset(id: "demo-fable-\($0)", title: "Fable reset", expiresAt: now.addingTimeInterval(88 * 86_400))
+            }
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: claude.weekly,
+                                       scopedWeekly: ScopedWeekly(modelName: "Fable", window: claude.weekly),
+                                       plan: "Ultra", fetchedAt: now)
+            state.providers = [claude, ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                                                   weekly: UsageWindow(utilization: 30, resetsAt: now.addingTimeInterval(6 * 86_400 + 5 * 3600)),
+                                                   readAt: now)]
+            state.assessments = [.claude: .unknown, .chatgpt: .unknown]
+        case "overnightClose":
+            let renewal = now.addingTimeInterval(10 * 3600)
+            state.workSchedule = WorkSchedule(startHour: 9, endHour: 20, weekdays: Set(2...6))
+            let claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                                      weekly: UsageWindow(utilization: 94, resetsAt: renewal), readAt: now)
+            var scoped = claude
+            scoped.freeResets = (1...3).map {
+                FreeReset(id: "demo-fable-\($0)", title: "Fable reset", expiresAt: now.addingTimeInterval(89 * 86_400))
+            }
+            state.providers = [scoped, chatgpt]
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: claude.weekly, plan: "Ultra", fetchedAt: now)
+            state.assessments[.claude] = BurnAssessment(evenPacePercent: 98, runsOutAt: nil, recentRate: nil,
+                                                      usualRate: nil, isBurningHot: false)
+        case "workHours", "freeReset":
+            let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+            let overnight = Calendar.current.date(bySettingHour: 2, minute: 0, second: 0, of: tomorrow)!
+            state.workSchedule = WorkSchedule(startHour: 8, endHour: 20, weekdays: Set(2...6))
+            var claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                                      weekly: UsageWindow(utilization: name == "freeReset" ? 93 : 81,
+                                                          resetsAt: now.addingTimeInterval(4 * 86_400)), readAt: now)
+            if name == "freeReset" {
+                claude.freeResets = [FreeReset(id: "demo-expiring", title: "Weekly reset", expiresAt: overnight)]
+            }
+            state.providers = [claude,
+                ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                              weekly: UsageWindow(utilization: 24, resetsAt: overnight), readAt: now)]
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: claude.weekly, plan: "Ultra", fetchedAt: now)
+            state.assessments = Dictionary(uniqueKeysWithValues: state.providers.map {
+                let base = BurnForecast.assess(usage: $0, samples: [], now: now)
+                return ($0.provider, WorkingPace.assess(usage: $0, base: base, schedule: state.workSchedule,
+                                                       now: now, calendar: .current))
+            })
+        case "switchWork":
+            state.providers = [
+                ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                              weekly: UsageWindow(utilization: 81, resetsAt: now.addingTimeInterval(18 * 3600)), readAt: now),
+                ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                              weekly: UsageWindow(utilization: 24, resetsAt: now.addingTimeInterval(3600)), readAt: now),
+            ]
+            state.assessments = Dictionary(uniqueKeysWithValues: state.providers.map {
+                ($0.provider, BurnForecast.assess(usage: $0, samples: [], now: now))
+            })
+        case "nothing":    // read everything, found nothing installed
+            state.usage = nil
+            state.providers = []
+            state.assessments = [:]
+            state.hasReadOnce = true
         case "none":       // first launch: nothing read yet
             state.usage = nil
             state.providers = []
             state.assessments = [:]
         case "expired":    // Claude Code's sign-in lapsed
             state.signInExpired = true
+            if let i = state.providers.firstIndex(where: { $0.provider == .claude }) {
+                state.providers[i].cannotRefresh = true   // as refreshBudgets does live
+            }
         case "one":        // only Claude is readable
             state.providers = [claude]
         default: break

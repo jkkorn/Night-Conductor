@@ -43,6 +43,14 @@ struct ResetInventorySummary: Equatable {
         scopeNote = notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
+    static func expiryLabel(for reset: FreeReset) -> String {
+        switch Scope(title: reset.title) {
+        case .weekly: return "weekly reset expires"
+        case .model(let name): return "\(name) reset expires"
+        case .unknown: return "reset expires (scope unknown)"
+        }
+    }
+
     private enum Scope: Hashable {
         case weekly
         case model(String)

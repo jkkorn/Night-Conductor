@@ -40,42 +40,46 @@ changed, so the app did too.
 
 ## Plan useful work around your allowances
 
-When one account is nearly used up and another has plenty of allowance that
-renews soon, Night Conductor suggests moving **suitable work** to the latter.
-For example: ChatGPT at 24% used and renewing in an hour, with Claude at 81%
-used, produces a suggestion to shift work to ChatGPT. It does not assume the
-models are interchangeable or start any work automatically.
+If Claude hits its limit on Tuesday, a ChatGPT allowance that renews Thursday
+can help you keep working today. Night Conductor checks for usable alternatives
+even when renewal is days away. It avoids recommending an account that is
+burning fast or projected to run out. When a switch would not help, you may
+see a suggested meter reading to stay under by the end of a workday.
 
-Optional **Working hours** in Settings let you choose your days and start/end
-times. A Friday 02:00 renewal can then have a practical Thursday-evening
-use-by time. The exact provider renewal stays visible. Working hours are
-explicit settings, not a claim that Night Conductor monitors your computer
-activity. Overnight shifts and daylight-saving changes are supported.
+Open **Plan a work block** to compare 30 minutes, one hour, two hours or four
+hours of continuous work. Each estimate uses that account’s usual busy hour
+or its most recent observed hourly rate, whichever is higher. A possible
+interruption before renewal is flagged separately. Different tasks consume
+different amounts, so this is a planning estimate. The app never moves work
+between models or assumes that one plan’s percentage buys the same work as
+another’s.
 
-Only current, usable readings drive advice. Missing readings and stale data
-are labelled; they never become a guessed 0% or an instruction to spend.
+**Working hours** start at 09:00 to 17:00 on weekdays if you have no saved
+preference. Adjust them or turn them off in Settings. A Friday 02:00 renewal
+can make Thursday evening the last practical time to act. Overnight shifts
+and daylight-saving changes are supported. No computer activity is monitored.
+
+Switch suggestions, block estimates and spending advice need readings from
+the past hour. Older readings can still appear for reference. Missing readings
+never become an assumed 0%. Turn on **Suggest a switch before an allowance
+renews** in Settings for a single reminder in the last two useful hours when
+one account is tight and another has room.
 
 ## What to do with a free reset
 
-A free reset is worth exactly what you've used when you redeem it. Redeem at
-20% and you get 20% back. Redeem at the limit and you get a whole week. So the
-best time to use one is as late as possible, but before it lapses.
+A weekly reset can restore the allowance you’ve already used. A model-specific
+reset only applies to that model. The app keeps the two separate and never
+redeems a reset.
 
-Night Conductor gives one plain answer per account:
+- **Keep it** if you have at least an hour of scheduled work to use it after
+  your week renews. Without working hours the planner looks for a full day.
+- **Review it before work ends** if it would otherwise lapse. A Sunday expiry
+  can trigger a reminder during your Friday shift. The actual expiry stays visible.
+- **Use one if you need to continue** when you reach the limit and the next
+  renewal is still a useful stretch of work away.
 
-- **Keep it.** It outlives this week. Nothing to do.
-- **Spend the rest of the week, then redeem.** It would lapse before you need
-  it. Use what's left (it tells you about how much a day), then redeem before
-  the deadline.
-- **Use it when you run out.** At your pace you'll hit the limit first, so
-  that's the moment.
-- **Use it now.** You're near the limit and one is about to lapse.
-- **At the limit, with days to wait.** A reset gets you going today instead of
-  waiting for the week.
-
-A reset that expires within 3.5 days after your week renews counts as this
-week's, because it would lapse before the new week is half used. The day before
-a free reset would go unused, you get one notification. Once.
+Reset reminders arrive once per grant during the last scheduled shift, or
+in the final 24 hours when working hours are off.
 
 Where the resets come from:
 
@@ -85,7 +89,8 @@ Where the resets come from:
   app using macOS Accessibility. Enable **Read from the Claude app**, grant
   Accessibility, then bring Claude → Settings → Usage to the front. No
   screenshots, cookies, prompts or conversations are saved. Cached reset
-  inventories expire after 24 hours; unknown is different from zero. Without
+  inventories expire after 24 hours. A new weekly window or a drop in usage
+  can invalidate the count sooner. Unknown is different from zero. Without
   the opt-in, the app links to your [usage page](https://claude.ai/settings/usage).
   It never impersonates Claude Code to request the free-reset inventory.
 - **Grok.** Grok doesn't report free resets.
@@ -170,9 +175,11 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
 - **Free resets.** The advice above, per account.
 - **Alerts.** A notification when you're burning faster than usual (choose
   Sensitive, Balanced or Relaxed), when you're on track to run out before a
-  reset, when a week resets, and the day before a free reset would go unused.
+  reset, when a week resets, and before a free reset would go unused.
   Run-out warnings are limited to once per allowance window, reset reminders
-  to once per grant, and fast-use warnings have a cooldown.
+  to once per grant, and fast-use warnings have a cooldown. When there are
+  at least three comparable active days, busy hours are compared with the
+  same time on earlier weekdays or weekends.
 
 ## Share your week
 

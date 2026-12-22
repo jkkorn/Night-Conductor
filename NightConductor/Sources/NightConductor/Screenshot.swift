@@ -43,7 +43,7 @@ enum Screenshotter {
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.colorScheme, light ? .light : .dark)
             .environment(\.isStillRender, true)
-        renderHosting(AnyView(root), to: path)
+        renderHosting(AnyView(root.environment(\.showBlockPreview, stateName == "block")), to: path)
     }
 
     /// Render the menu-bar label at a few usage levels on a dark strip, to
@@ -228,6 +228,23 @@ enum Screenshotter {
                 return ($0.provider, WorkingPace.assess(usage: $0, base: base, schedule: state.workSchedule,
                                                        now: now, calendar: .current))
             })
+        case "block", "blocked", "pace":
+            let blocked = name == "blocked"
+            let noAlternative = name == "pace"
+            let fast = now.addingTimeInterval(3 * 3600)
+            let renewal = now.addingTimeInterval(54 * 3600)
+            let claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                weekly: UsageWindow(utilization: blocked ? 100 : 92, resetsAt: renewal), readAt: now)
+            state.providers = [claude, ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                weekly: UsageWindow(utilization: blocked ? 15 : (noAlternative ? 68 : 30),
+                                    resetsAt: now.addingTimeInterval(4 * 86_400)), readAt: now)]
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: claude.weekly, plan: "Ultra", fetchedAt: now)
+            state.workSchedule = WorkSchedule(startHour: 9, endHour: 17, weekdays: Set(2...6))
+            state.assessments = [
+                .claude: BurnAssessment(evenPacePercent: 65, runsOutAt: nil, recentRate: 9, usualRate: 4, isBurningHot: !blocked),
+                .chatgpt: BurnAssessment(evenPacePercent: 46, runsOutAt: noAlternative ? fast : nil,
+                                         recentRate: 2, usualRate: 5, isBurningHot: false)
+            ]
         case "switchWork":
             state.providers = [
                 ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",

@@ -71,16 +71,10 @@ extension AppState {
 
     private func rebuildBudgets(now: Date) {
         var claudeRows = usage.map { [ProviderUsage.claude(from: $0)] } ?? []
-        if ClaudeUsagePage.isEnabled, let page = ClaudeUsagePage.stored(now: now) {
-            // The Usage page is newer than our own reading (e.g. an expired
-            // sign-in): take this week's percent and renewal from it.
-            if let used = page.weeklyUsed, page.readAt > (claudeRows.first?.readAt ?? .distantPast) {
-                let plan = claudeRows.first?.plan ?? usage?.plan
-                claudeRows = [ProviderUsage(provider: .claude, source: "Claude app", plan: plan,
-                                            weekly: UsageWindow(utilization: used, resetsAt: page.renews),
-                                            readAt: page.readAt)]
-            }
-            if !claudeRows.isEmpty { claudeRows[0].freeResets = page.resets }
+        if ClaudeUsagePage.isEnabled,
+           let merged = ClaudeUsagePage.mergedUsage(account: claudeRows.first,
+                                                    previous: sampleLog.samples(for: .claude).last, now: now) {
+            claudeRows = [merged]
         }
         // Claude never just disappears: with no reading at all (an expired
         // sign-in at launch), it shows as "No reading yet".
@@ -123,20 +117,20 @@ extension AppState {
         if settings.resetLapse { remindBeforeLapse(now: now) }
     }
 
-    /// The day before a free reset would be wasted, say so once.
+    /// One reminder during the final useful shift, or within the last day without a schedule.
     private func remindBeforeLapse(now: Date) {
         let key = "sentLapseReminders"
         let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: Date] ?? [:]
         // A reset lasts at most weeks; forget reminders older than 60 days.
         var sent = stored.filter { now.timeIntervalSince($0.value) < 60 * 86_400 }
-        for row in plannerRows {
-            guard let id = ResetPlanner.lapseAlertKey(row.advice, provider: row.usage.provider,
-                                                      sent: Set(sent.keys), now: now)
+        for usage in providers {
+            guard let reminder = ResetPlanner.lapseReminder(
+                for: usage, runsOutAt: assessments[usage.provider]?.runsOutAt, schedule: workSchedule,
+                sent: Set(sent.keys), now: now, calendar: .current)
             else { continue }
-            sent[id] = now
-            Notifications.postResetLapse(provider: row.usage.provider,
-                                         body: ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage))
-            log("Reminded: \(row.usage.provider.displayName) free reset lapses soon")
+            sent[reminder.key] = now
+            Notifications.postResetLapse(provider: usage.provider, body: reminder.body)
+            log("Reminded: \(usage.provider.displayName) free reset")
         }
         if sent != stored { UserDefaults.standard.set(sent, forKey: key) }
     }
@@ -164,10 +158,14 @@ extension AppState {
     }
 
     private func raiseAlerts(settings: AlertSettings, now: Date) {
-        guard settings.burnHot || settings.runOut else { return }
-        let candidates = providers.flatMap { usage in
+        guard settings.burnHot || settings.runOut || settings.switchWork else { return }
+        var candidates = providers.flatMap { usage in
             UsageAlerts.candidates(usage: usage, assessment: assessments[usage.provider] ?? .unknown,
                                    settings: settings, now: now)
+        }
+        if let opportunity = UsageAlerts.switchOpportunity(usages: providers, assessments: assessments,
+                                                            schedule: workSchedule, settings: settings, now: now) {
+            candidates.append(opportunity)
         }
         let sent = UsageAlerts.loadSent()
         let fresh = UsageAlerts.unsent(candidates, sent: sent, now: now)

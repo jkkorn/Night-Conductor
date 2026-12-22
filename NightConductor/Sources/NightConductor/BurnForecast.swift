@@ -58,8 +58,8 @@ enum BurnSensitivity: String, CaseIterable, Identifiable, Sendable {
     var explanation: String {
         let t = threshold
         let multiple = t.multiple == t.multiple.rounded() ? "\(Int(t.multiple))x" : "\(t.multiple)x"
-        return "Alerts when an hour's burn hits \(multiple) your usual busy hour "
-            + "(at least \(Int(t.floor))% of the week)."
+        return "Alerts at \(multiple) your usual pace, with at least \(Int(t.floor))% used in an hour. "
+            + "When there’s enough history, we compare the same time on other days."
     }
 }
 
@@ -116,14 +116,15 @@ enum BurnForecast {
         return burned / (span / hour)
     }
 
-    /// Your usual burn in an hour you were actually working: sum each
-    /// clock-hour's increase, then average the hours that had any. Idle hours
-    /// and sleep are excluded, so this is "a normal busy hour", not the week's
-    /// average. The last hour is excluded so it can't define its own baseline.
-    static func usualActiveRate(samples: [UsageSample], now: Date) -> Double? {
+    /// Compare a busy morning with other busy mornings. With too few
+    /// comparable days, fall back to all active hours in the previous week.
+    static func usualActiveRate(samples: [UsageSample], now: Date, calendar: Calendar = .current) -> Double? {
         let from = now.addingTimeInterval(-usualLookback)
         let until = now.addingTimeInterval(-recentLookback)
-        let sorted = samples.filter { $0.at >= from && $0.at <= until }.sorted { $0.at < $1.at }
+        let oldest = now.addingTimeInterval(-UsageSampleLog.maxAge)
+        let history = samples.filter { $0.at >= oldest && $0.at <= until }.sorted { $0.at < $1.at }
+        if let rate = comparableHourRate(history, now: now, calendar: calendar) { return rate }
+        let sorted = history.drop(while: { $0.at < from })
         var perHour: [Int: Double] = [:]
         for (a, b) in zip(sorted, sorted.dropFirst()) {
             let delta = positiveDelta(a, b)
@@ -132,6 +133,36 @@ enum BurnForecast {
         }
         guard perHour.count >= minActiveHours else { return nil }
         return perHour.values.reduce(0, +) / Double(perHour.count)
+    }
+
+    /// One vote per earlier day, so a single huge run or more frequent
+    /// polling can't dominate. Match the rolling local hour across DST.
+    private static func comparableHourRate(_ history: [UsageSample], now: Date, calendar: Calendar) -> Double? {
+        guard history.count >= 2 * minActiveHours else { return nil }
+        let weekend = calendar.isDateInWeekend(now)
+        let days = Int(UsageSampleLog.maxAge / 86_400)
+        var remaining = history[...]
+        var rates: [Double] = []
+        for offset in (1...days).reversed() {
+            guard let end = calendar.date(byAdding: .day, value: -offset, to: now),
+                  calendar.isDateInWeekend(end) == weekend else { continue }
+            let start = end.addingTimeInterval(-recentLookback)
+            remaining = remaining.drop(while: { $0.at < start })
+            let window = remaining.prefix(while: { $0.at <= end })
+            guard let first = window.first, let last = window.last,
+                  let renewal = first.resetsAt, renewal > last.at,
+                  last.at.timeIntervalSince(first.at) >= minRecentSpan,
+                  last.percent > first.percent, (0...100).contains(first.percent),
+                  zip(window, window.dropFirst()).allSatisfy({ before, after in
+                      guard let reset = after.resetsAt else { return false }
+                      return reset > last.at && sameWindow(renewal, reset)
+                          && after.at > before.at && after.percent >= before.percent && after.percent <= 100
+                  }) else { continue }
+            rates.append((last.percent - first.percent) * hour / last.at.timeIntervalSince(first.at))
+        }
+        guard rates.count >= minActiveHours else { return nil }
+        rates.sort()
+        return (rates[(rates.count - 1) / 2] + rates[rates.count / 2]) / 2
     }
 
     /// Is the last hour's burn "more than usual"? `recent` and `usual` are

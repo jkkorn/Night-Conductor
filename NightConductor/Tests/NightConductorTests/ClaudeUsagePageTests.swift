@@ -1,6 +1,113 @@
 import XCTest
 @testable import NightConductor
 
+final class ClaudeInventoryMergeTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var renewal: Date { now.addingTimeInterval(3 * 86_400) }
+    private var grant: FreeReset {
+        FreeReset(id: "weekly", title: "Weekly reset", expiresAt: now.addingTimeInterval(2 * 86_400))
+    }
+
+    private func isolatedDefaults() throws -> UserDefaults {
+        let name = "ClaudeInventoryMergeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    private func account(_ used: Double, renewal: Date, at: Date) -> ProviderUsage {
+        ProviderUsage(provider: .claude, source: "Claude Code", plan: nil,
+                      weekly: UsageWindow(utilization: used, resetsAt: renewal), readAt: at)
+    }
+
+    func testMeterDropInvalidatesGrantsUntilANewPageConfirmsThem() throws {
+        let defaults = try isolatedDefaults()
+        let page = ClaudeUsagePage.Reading(freeResets: [grant], availableCount: 1, weeklyUsed: 91, renews: renewal)
+        ClaudeUsagePage.store(page, readAt: now.addingTimeInterval(-300), defaults: defaults)
+        let reduced = account(2, renewal: renewal, at: now)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: reduced, previous: nil, now: now, defaults: defaults), reduced)
+        let stored = try XCTUnwrap(ClaudeUsagePage.stored(now: now, defaults: defaults))
+        XCTAssertFalse(stored.inventoryIsFresh)
+        XCTAssertNil(stored.weeklyUsed, "An unavailable account must not resurrect a pre-reset meter")
+        let later = now.addingTimeInterval(3600)
+        let risen = account(95, renewal: renewal, at: later)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: risen, previous: nil, now: later, defaults: defaults), risen)
+        ClaudeUsagePage.store(page, readAt: later.addingTimeInterval(1), defaults: defaults)
+        let refreshed = try XCTUnwrap(ClaudeUsagePage.mergedUsage(account: risen, previous: nil,
+            now: later.addingTimeInterval(1), defaults: defaults))
+        XCTAssertEqual(refreshed.freeResets, [grant])
+        XCTAssertEqual(refreshed.weekly.utilization, 91)
+        XCTAssertEqual(refreshed.source, "Claude app")
+    }
+
+    func testDropFromLaterSampleInvalidatesEvenWhenAboveOriginalPageValue() throws {
+        let defaults = try isolatedDefaults()
+        ClaudeUsagePage.store(.init(freeResets: [grant], availableCount: 1, weeklyUsed: 10, renews: renewal),
+                              readAt: now.addingTimeInterval(-3600), defaults: defaults)
+        let previous = UsageSample(at: now.addingTimeInterval(-300), percent: 98, resetsAt: renewal)
+        let current = account(15, renewal: renewal, at: now)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: current, previous: previous, now: now, defaults: defaults), current)
+        XCTAssertEqual(ClaudeUsagePage.stored(now: now, defaults: defaults)?.inventoryIsFresh, false)
+    }
+
+    func testRenewalInvalidatesBothPositiveAndZeroInventoryWithoutNeedingANetworkReading() throws {
+        let defaults = try isolatedDefaults()
+        for grants in [[grant], []] {
+            ClaudeUsagePage.store(.init(freeResets: grants, availableCount: grants.count, weeklyUsed: 90, renews: now),
+                                  readAt: now.addingTimeInterval(-120), defaults: defaults)
+            let cached = try XCTUnwrap(ClaudeUsagePage.stored(now: now, defaults: defaults))
+            XCTAssertFalse(cached.inventoryIsFresh)
+            XCTAssertTrue(cached.resets.isEmpty)
+            let renewed = account(0, renewal: now.addingTimeInterval(ProviderUsage.week), at: now)
+            XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: renewed, previous: nil, now: now, defaults: defaults), renewed)
+        }
+    }
+
+    func testChangedAccountWindowInvalidatesInventoryWithNoDrop() throws {
+        let defaults = try isolatedDefaults()
+        let current = account(92, renewal: renewal, at: now)
+        ClaudeUsagePage.store(.init(freeResets: [grant], availableCount: 1, weeklyUsed: 70,
+                                    renews: renewal.addingTimeInterval(-86_400)),
+                              readAt: now.addingTimeInterval(-600), defaults: defaults)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: current, previous: nil, now: now, defaults: defaults), current)
+        ClaudeUsagePage.store(.init(freeResets: [grant], availableCount: 1),
+                              readAt: now.addingTimeInterval(-600), defaults: defaults)
+        var restarted = current
+        restarted.explicitStart = now.addingTimeInterval(-300)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: restarted, previous: nil, now: now, defaults: defaults), restarted)
+    }
+
+    func testMeterRefreshRespectsPageRoundingAndCannotExtendInventoryAge() throws {
+        let defaults = try isolatedDefaults()
+        let readAt = now.addingTimeInterval(-ClaudeUsagePage.maxInventoryAge + 1)
+        ClaudeUsagePage.store(.init(freeResets: [grant], availableCount: 1, weeklyUsed: 82,
+                                    renews: renewal.addingTimeInterval(-59)), readAt: readAt, defaults: defaults)
+        let current = account(81.8, renewal: renewal, at: now)
+        let merged = try XCTUnwrap(ClaudeUsagePage.mergedUsage(account: current, previous: nil, now: now, defaults: defaults))
+        XCTAssertEqual(merged.readAt, now)
+        XCTAssertEqual(merged.freeResets, [grant])
+        XCTAssertEqual(ClaudeUsagePage.stored(now: now, defaults: defaults)?.readAt, readAt)
+        let expired = now.addingTimeInterval(2)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: current, previous: nil, now: expired, defaults: defaults), current)
+    }
+
+    func testInventoryOnlyPageCannotSupplyAPercentageAndIsForgottenOnClear() throws {
+        let defaults = try isolatedDefaults()
+        ClaudeUsagePage.store(.init(freeResets: [grant], availableCount: 1), readAt: now, defaults: defaults)
+        let reading = try XCTUnwrap(ClaudeUsagePage.mergedUsage(account: nil, previous: nil, now: now, defaults: defaults))
+        XCTAssertEqual(reading.freeResets, [grant])
+        XCTAssertTrue(reading.isResetSinceReading)
+        XCTAssertFalse(reading.canUseForPlanning(now: now))
+        let later = now.addingTimeInterval(60)
+        let metered = account(50, renewal: renewal, at: later)
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: metered, previous: nil, now: later, defaults: defaults)?.freeResets, [grant])
+        LocalHistory.clearAll(defaults: defaults, samplesURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString))
+        XCTAssertNil(ClaudeUsagePage.mergedUsage(account: nil, previous: nil, now: later, defaults: defaults))
+        XCTAssertEqual(ClaudeUsagePage.mergedUsage(account: metered, previous: nil, now: later, defaults: defaults), metered)
+    }
+}
+
 final class ClaudeUsagePageTests: XCTestCase {
     private var saoPaulo: TimeZone { TimeZone(identifier: "America/Sao_Paulo")! }
     // 2026-12-04 10:00 in São Paulo.

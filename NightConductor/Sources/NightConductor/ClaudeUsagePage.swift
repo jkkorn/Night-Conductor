@@ -378,7 +378,10 @@ enum ClaudeUsagePage {
               let readAt = SafeFile.validatedReadAt(Date(timeIntervalSince1970: readAtSeconds), now: now),
               let items = blob["items"] as? [[String: Any]] else { return nil }
         let inventoryKnown = (blob["inventoryKnown"] as? Bool) ?? !items.isEmpty
+        let renews = SafeFile.finiteNumber(blob["renews"])
+            .flatMap { SafeFile.plausibleReset(Date(timeIntervalSince1970: $0), now: readAt) }
         let inventoryIsFresh = inventoryKnown && now.timeIntervalSince(readAt) <= maxInventoryAge
+            && (renews.map { $0 > now } ?? true)
         let resets = (inventoryIsFresh ? Array(items.prefix(40)) : []).compactMap { item -> FreeReset? in
             guard let id = item["id"] as? String, let title = item["title"] as? String,
                   let e = SafeFile.finiteNumber(item["expires"]), e > 0,
@@ -387,11 +390,49 @@ enum ClaudeUsagePage {
             return expires > now ? FreeReset(id: String(id.prefix(80)), title: String(title.prefix(40)), expiresAt: expires) : nil
         }
         let used = SafeFile.finiteNumber(blob["weeklyUsed"])
-        let renews = SafeFile.finiteNumber(blob["renews"])
-            .flatMap { SafeFile.plausibleReset(Date(timeIntervalSince1970: $0), now: readAt) }
         return Stored(resets: resets, readAt: readAt,
                       weeklyUsed: used.flatMap { (0...100).contains($0) ? $0 : nil }, renews: renews,
                       inventoryIsFresh: inventoryIsFresh)
+    }
+
+    /// The account API confirms a weekly meter, never a reset balance. A
+    /// rollover or drop may mean a grant was spent. Forget the superseded
+    /// page so a later rise in usage cannot bring that grant back.
+    static func mergedUsage(account: ProviderUsage?, previous: UsageSample?, now: Date,
+                            defaults: UserDefaults = .standard) -> ProviderUsage? {
+        guard let page = stored(now: now, defaults: defaults),
+              page.inventoryIsFresh || page.weeklyUsed != nil else { return account }
+        if let account, account.readAt > page.readAt, account.canUseForPlanning(now: now) {
+            let weekly = account.weekly
+            // The page rounds percentages and renewal times to whole units.
+            let afterPage = previous.flatMap { sample in
+                sample.at > page.readAt && sample.at < account.readAt && (0...100).contains(sample.percent)
+                    ? sample : nil
+            }
+            let changedWindow = [page.renews, afterPage?.resetsAt].compactMap { $0 }.contains { renewal in
+                renewal <= account.readAt || (weekly.resetsAt.map { abs($0.timeIntervalSince(renewal)) > 60 } ?? false)
+            }
+            let newWeek = account.windowStart.map { $0.timeIntervalSince(page.readAt) > 60 } ?? false
+            let dropped = [page.weeklyUsed, afterPage?.percent].compactMap { $0 }
+                .contains { $0 - weekly.utilization >= 1 }
+            if changedWindow || newWeek || dropped {
+                store(Reading(freeResets: [], availableCount: 0, inventoryKnown: false),
+                      readAt: page.readAt, defaults: defaults)
+                return account
+            }
+        }
+        var merged = account
+        if let used = page.weeklyUsed, page.readAt > (account?.readAt ?? .distantPast) {
+            merged = ProviderUsage(provider: .claude, source: "Claude app", plan: account?.plan,
+                                   weekly: UsageWindow(utilization: used, resetsAt: page.renews), readAt: page.readAt)
+        } else if merged == nil && page.inventoryIsFresh {
+            // A visible inventory alone must not manufacture a 0% reading.
+            merged = ProviderUsage(provider: .claude, source: "Claude app", plan: nil,
+                                   weekly: UsageWindow(utilization: 0, resetsAt: page.renews), readAt: page.readAt,
+                                   isResetSinceReading: true)
+        }
+        merged?.freeResets = page.resets
+        return merged
     }
 
     static func forget(defaults: UserDefaults = .standard) { defaults.removeObject(forKey: storeKey) }

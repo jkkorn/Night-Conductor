@@ -1,79 +1,178 @@
 import SwiftUI
 
-/// A single recommendation, styled to fit each look while keeping the same wording.
-struct WorkRecommendationPanel: View {
+/// A what-if estimate never changes the real meter or notification policy.
+struct WorkPlanningPanel: View {
     enum Style { case nightSky, ledger, dials, agenda }
-    let recommendation: WorkRecommendation
+    @EnvironmentObject private var state: AppState
+    @State private var planning = false
+    @Environment(\.showBlockPreview) private var showBlockPreview
+    @State private var minutes = 60
     let style: Style
 
     var body: some View {
-        switch style {
-        case .nightSky:
-            content
-                .glassCard(tint: .indigo)
-        case .ledger:
-            content
-                .padding(Design.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 9))
-        case .dials:
-            content
-                .foregroundStyle(DialsLook.cream)
-                .padding(Design.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(DialsLook.teal, in: .rect(cornerRadius: 14))
-        case .agenda:
-            content
-                .foregroundStyle(AgendaLook.paper)
-                .padding(Design.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AgendaLook.paper.opacity(0.08), in: .rect(cornerRadius: 6))
+        let expanded = planning || (state.isScreenshot && showBlockPreview)
+        let recommendation = expanded ? nil : state.workRecommendation
+        let now = Date()
+        let hint = !expanded && recommendation == nil ? WorkDeadlineHint.text(
+            usages: state.providers, schedule: state.workSchedule, now: now, calendar: .current, assessments: state.assessments) : nil
+        if !state.providers.isEmpty {
+            VStack(alignment: .leading, spacing: Design.m) {
+                if let recommendation {
+                    VStack(alignment: .leading, spacing: Design.s) {
+                        HStack(spacing: Design.m) {
+                            ProviderIcon(provider: recommendation.provider, size: 20)
+                            Text(recommendation.headline)
+                                .font(.callout.bold())
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text(recommendation.detail)
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if recommendation.provider == .chatgpt,
+                           recommendation.kind == .useReset || recommendation.kind == .planReset {
+                            Text("Review it in ChatGPT’s Usage & billing settings.")
+                                .font(.caption.bold()).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                } else if let hint, !expanded {
+                    Label(hint, systemImage: "calendar")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                if recommendation != nil || (hint != nil && !expanded) {
+                    Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+                }
+                Button {
+                    planning.toggle()
+                } label: {
+                    HStack(spacing: Design.s) {
+                        Image(systemName: "clock")
+                        Text("Plan a work block").fontWeight(.medium)
+                        Spacer()
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .accessibilityHidden(true)
+                    }
+                    .font(.callout)
+                    .frame(minHeight: 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("workBlockButton")
+                if expanded { block(now: now) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(style == .nightSky ? Design.l : Design.m)
+            .foregroundStyle(foreground)
+            .background(background, in: .rect(cornerRadius: style == .dials ? 14 : Design.cardRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: style == .dials ? 14 : Design.cardRadius)
+                    .strokeBorder(foreground.opacity(0.12))
+            }
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: Design.s) {
-            Label(recommendation.headline, systemImage: recommendation.kind == .shiftWork ? "arrow.triangle.branch" : "gift")
-                .font(.callout).bold()
-            Text(recommendation.detail)
+    private var foreground: Color {
+        switch style {
+        case .nightSky, .ledger: return .primary
+        case .dials: return DialsLook.cream
+        case .agenda: return AgendaLook.paper
+        }
+    }
+
+    private var background: Color {
+        switch style {
+        case .nightSky: return .indigo.opacity(0.18)
+        case .ledger: return Color(nsColor: .controlBackgroundColor)
+        case .dials: return DialsLook.teal
+        case .agenda: return AgendaLook.paper.opacity(0.08)
+        }
+    }
+
+    private func block(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: Design.m) {
+            HStack(spacing: Design.s) {
+                ForEach(WorkBlockEstimate.durations, id: \.self) { duration in
+                    let selected = duration == minutes
+                    Button {
+                        minutes = duration
+                    } label: {
+                        Text(duration == 30 ? "30 min" : "\(duration / 60) hr")
+                            .font(.caption.weight(selected ? .bold : .regular))
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .background(foreground.opacity(selected ? 0.2 : 0.05), in: .rect(cornerRadius: 5))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 5).strokeBorder(foreground.opacity(selected ? 0.6 : 0))
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(duration == 30 ? "30 minutes" : (duration == 60 ? "1 hour" : "\(duration / 60) hours"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Text("Estimated usage at \(now.addingTimeInterval(Double(minutes) * 60).formatted(date: .omitted, time: .shortened))")
+                .font(.caption.bold())
+            ForEach(state.providers) { usage in
+                let result = WorkBlockEstimate.evaluate(usage: usage, assessment: state.assessments[usage.id] ?? .unknown,
+                                                        minutes: minutes, now: now)
+                HStack(spacing: Design.s) {
+                    ProviderIcon(provider: usage.id, size: 14)
+                    Text(usage.id.displayName).fontWeight(.medium)
+                    Spacer(minLength: Design.s)
+                    if result.isTight { Image(systemName: "exclamationmark.triangle").accessibilityLabel("Close to limit") }
+                    Text(result.label).monospacedDigit().multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 .font(.caption)
+                .accessibilityElement(children: .combine)
+            }
+            Text("Based on your usual busy hour or your last hour, whichever was higher. Tasks vary.")
+                .font(.caption).foregroundStyle(foreground.opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
-/// If no shift is recommended, a configured schedule can still make an
-/// overnight renewal easier to plan for. Both times are explicitly named.
-struct WorkPlanningPanel: View {
-    @EnvironmentObject private var state: AppState
-    let style: WorkRecommendationPanel.Style
+extension WorkBlockEstimate {
+    var isTight: Bool {
+        if case .estimate(_, let tight) = self { return tight }
+        if case .limitBeforeRenewal = self { return true }
+        return self == .atLimit
+    }
 
-    var body: some View {
-        if let recommendation = state.workRecommendation {
-            WorkRecommendationPanel(recommendation: recommendation, style: style)
-        } else if let hint {
-            VStack(alignment: .leading, spacing: Design.s) {
-                Label("Last scheduled work before renewal", systemImage: "calendar")
-                    .font(.caption).bold()
-                Text(hint).font(.caption).fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(style == .dials ? DialsLook.charcoal : (style == .agenda ? AgendaLook.paper : Color.primary))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+    var label: String {
+        switch self {
+        case .refresh: return "Needs a fresh reading"
+        case .atLimit: return "Already at limit"
+        case .renewsDuringBlock(let time): return "Renews at \(time.formatted(date: .omitted, time: .shortened))"
+        case .limitBeforeRenewal(let time): return "May run out before the \(time.formatted(date: .omitted, time: .shortened)) renewal"
+        case .learning: return "Needs more history"
+        case .estimate(let used, _):
+            return used >= 100 ? "May hit the limit" : "About \(UsageWording.used(used))"
         }
     }
+}
 
-    private var hint: String? {
-        WorkDeadlineHint.text(usages: state.providers, schedule: state.workSchedule, now: Date(), calendar: .current)
-    }
+extension EnvironmentValues {
+    @Entry var showBlockPreview = false
 }
 
 enum WorkDeadlineHint {
-    static func text(usages: [ProviderUsage], schedule: WorkSchedule?, now: Date, calendar: Calendar) -> String? {
+    static func text(usages: [ProviderUsage], schedule: WorkSchedule?, now: Date, calendar: Calendar,
+                     assessments: [ProviderID: BurnAssessment] = [:]) -> String? {
+        let current = usages.filter { $0.canAdvise(now: now) }
+        if let soon = current.filter({ usage in
+            let signal = assessments[usage.provider] ?? .unknown
+            guard let renewal = usage.weekly.resetsAt else { return false }
+            return renewal.timeIntervalSince(now) <= 2 * 3600 && usage.weekly.utilization <= 60
+                && !signal.isBurningHot && signal.runsOutAt == nil
+        }).min(by: { ($0.weekly.resetsAt ?? .distantFuture) < ($1.weekly.resetsAt ?? .distantFuture) }),
+           let renewal = soon.weekly.resetsAt {
+            return "\(soon.provider.displayName) is \(UsageWording.used(soon.weekly.utilization)) and renews \(ResetWatch.deadline(renewal, now: now, calendar: calendar)). A good window for a flexible task."
+        }
         guard let schedule, schedule.isValid else { return nil }
-        let candidates = usages.compactMap { usage -> (ProviderUsage, Date, Date)? in
-            guard usage.canUseForPlanning(now: now), let renewal = usage.weekly.resetsAt,
+        let candidates = current.compactMap { usage -> (ProviderUsage, Date, Date)? in
+            guard let renewal = usage.weekly.resetsAt,
                   renewal > now, let deadline = schedule.practicalDeadline(before: renewal, calendar: calendar),
                   deadline > now, deadline < renewal else { return nil }
             return (usage, deadline, renewal)
@@ -85,11 +184,11 @@ enum WorkDeadlineHint {
         let minutes = SafeNumber.int(schedule.workSeconds(from: now, to: deadline, calendar: calendar) / 60)
         let workLeft = minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h" + (minutes % 60 == 0 ? "" : " \(minutes % 60)m")
         let opportunity = minutes > 0 ? "About \(workLeft) of scheduled work left. " : ""
-        return opportunity + "Work ends \(end); \(usage.provider.displayName) renews \(ResetWatch.deadline(renewal, now: now, calendar: calendar))."
+        return opportunity + "Work ends \(end). \(usage.provider.displayName) renews \(ResetWatch.deadline(renewal, now: now, calendar: calendar))."
     }
 }
 
-/// Local planning preferences; disabled until the user opts in.
+/// Default to a regular workweek only when there is no saved choice.
 enum WorkScheduleSettings {
     static let enabledKey = "workingHoursEnabled"
     static let startHourKey = "workingHoursStartHour"
@@ -102,7 +201,7 @@ enum WorkScheduleSettings {
     static let defaultDays = (2...6).reduce(0) { $0 | (1 << $1) }
 
     static func load(defaults: UserDefaults = .standard) -> WorkSchedule? {
-        guard defaults.bool(forKey: enabledKey) else { return nil }
+        guard defaults.object(forKey: enabledKey) == nil || defaults.bool(forKey: enabledKey) else { return nil }
         let start = defaults.object(forKey: startHourKey) == nil ? defaultStart : defaults.integer(forKey: startHourKey)
         let end = defaults.object(forKey: endHourKey) == nil ? defaultEnd : defaults.integer(forKey: endHourKey)
         let mask = defaults.object(forKey: weekdaysKey) == nil ? defaultDays : defaults.integer(forKey: weekdaysKey)
@@ -114,11 +213,11 @@ enum WorkScheduleSettings {
 
 struct WorkingHoursSettings: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage(WorkScheduleSettings.enabledKey) private var enabled = false
+    @AppStorage(WorkScheduleSettings.enabledKey) private var enabled = true
     @AppStorage(WorkScheduleSettings.startHourKey) private var startHour = WorkScheduleSettings.defaultStart
     @AppStorage(WorkScheduleSettings.endHourKey) private var endHour = WorkScheduleSettings.defaultEnd
     @AppStorage(WorkScheduleSettings.weekdaysKey) private var weekdays = WorkScheduleSettings.defaultDays
-    @AppStorage(WorkScheduleSettings.sourceKey) private var source = "custom"
+    @AppStorage(WorkScheduleSettings.sourceKey) private var source = "assumed"
 
     private var valid: Bool {
         WorkSchedule(startHour: startHour, endHour: endHour,
@@ -129,12 +228,12 @@ struct WorkingHoursSettings: View {
         VStack(alignment: .leading, spacing: Design.s) {
             Toggle("Use working hours for recommendations", isOn: $enabled)
                 .font(.caption).toggleStyle(.checkbox)
-            Text("Optional. Uses your working hours for pace estimates and practical renewal deadlines. These are hours you choose, not computer-activity tracking.")
+            Text("Estimates your pace and reminds you before work ends. You can change these hours anytime.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if enabled {
                 if source == "assumed" {
-                    Text("Starting with normal working hours: Monday–Friday, 09:00–17:00. Change them below if needed.")
+                    Text("Assuming Monday to Friday, 09:00 to 17:00.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if source == "estimated" {

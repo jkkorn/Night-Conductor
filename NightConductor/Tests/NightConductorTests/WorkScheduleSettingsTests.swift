@@ -2,10 +2,13 @@ import XCTest
 @testable import NightConductor
 
 final class WorkScheduleSettingsTests: XCTestCase {
-    func testScheduleIsOptInAndRejectsInvalidSettings() {
+    func testScheduleDefaultsToWeekdaysAndHonorsOptOutAndInvalidSettings() {
         let name = "WorkScheduleSettingsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(WorkScheduleSettings.load(defaults: defaults),
+                       WorkSchedule(startHour: 9, endHour: 17, weekdays: Set(2...6)))
+        defaults.set(false, forKey: WorkScheduleSettings.enabledKey)
         XCTAssertNil(WorkScheduleSettings.load(defaults: defaults))
         defaults.set(true, forKey: WorkScheduleSettings.enabledKey)
         XCTAssertEqual(WorkScheduleSettings.load(defaults: defaults),

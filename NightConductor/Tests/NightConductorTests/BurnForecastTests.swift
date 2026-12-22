@@ -76,6 +76,77 @@ final class BurnForecastTests: XCTestCase {
         XCTAssertNil(BurnForecast.usualActiveRate(samples: [sample(30, 10), sample(29, 12)], now: now))
     }
 
+    func testUsualBusyMorningIsComparedWithOtherMornings() {
+        // A Thursday at 10:30. Three mornings of +8 and fifteen evening
+        // hours of +1 would average only 2.17 points across all busy hours.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10, minute: 30))!
+        let renewal = end.addingTimeInterval(86_400)
+        var observations: [UsageSample] = []
+        for day in 1...3 {
+            let morning = end.addingTimeInterval(-Double(day) * 86_400)
+            let initial = Double(3 - day) * 13
+            observations.append(UsageSample(at: morning.addingTimeInterval(-hour), percent: initial, resetsAt: renewal))
+            observations.append(UsageSample(at: morning, percent: initial + 8, resetsAt: renewal))
+            for index in 0...5 {
+                observations.append(UsageSample(at: morning.addingTimeInterval(Double(7 + index) * hour),
+                                                percent: initial + 8 + Double(index), resetsAt: renewal))
+            }
+        }
+        let usual = BurnForecast.usualActiveRate(samples: observations, now: end, calendar: calendar)
+        XCTAssertEqual(usual, 8)
+        XCTAssertFalse(BurnForecast.isBurningHot(recent: 8, usual: usual))
+        XCTAssertTrue(BurnForecast.isBurningHot(recent: 16, usual: usual))
+    }
+
+    func testOneExceptionalDayCannotHideASurgeAfterDaylightSavingChanges() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        // The clocks changed on Sunday March 8. All three comparison
+        // periods still end at the same local time as Thursday's reading.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 3, day: 12, hour: 11))!
+        var samples: [UsageSample] = []
+        for (day, increase) in [(4, 2.0), (5, 3.0), (6, 30.0)] {
+            let end = calendar.date(from: DateComponents(year: 2026, month: 3, day: day, hour: 11))!
+            let renewal = end.addingTimeInterval(86_400)
+            samples.append(UsageSample(at: end.addingTimeInterval(-hour), percent: 0, resetsAt: renewal))
+            samples.append(UsageSample(at: end, percent: increase, resetsAt: renewal))
+        }
+        let usual = BurnForecast.usualActiveRate(samples: samples, now: now, calendar: calendar)
+        XCTAssertEqual(usual, 3)
+        XCTAssertTrue(BurnForecast.isBurningHot(recent: 6, usual: usual))
+    }
+
+    func testMatchingHourNeedsThreeValidActiveDaysWithoutResets() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 11))!
+        // Prior week, outside the fallback's seven-day window.
+        let renewal = end.addingTimeInterval(-7 * 86_400)
+        func reading(_ daysAgo: Int, _ minutesAgo: Int, _ used: Double, reset: Date?) -> UsageSample {
+            let seconds = Double(daysAgo * 86_400 + minutesAgo * 60)
+            return UsageSample(at: end.addingTimeInterval(-seconds), percent: used, resetsAt: reset)
+        }
+        let twoDays = [reading(10, 60, 10, reset: renewal), reading(10, 0, 12, reset: renewal),
+                       reading(9, 60, 12, reset: renewal), reading(9, 0, 15, reset: renewal)]
+        let first = reading(8, 60, 15, reset: renewal)
+        let last = reading(8, 0, 19, reset: renewal)
+        XCTAssertEqual(BurnForecast.usualActiveRate(samples: twoDays + [first, last], now: end, calendar: calendar), 3)
+        for invalid in [[first, reading(8, 0, 15, reset: renewal)],
+                        [first, reading(8, 30, 16, reset: renewal)],
+                        [first, reading(8, 30, 0, reset: renewal), last],
+                        [first, reading(8, 30, .nan, reset: renewal), last],
+                        [first, reading(8, 0, 19, reset: nil)],
+                        [first, reading(8, 0, 19, reset: end)],
+                        [reading(11, 60, 4, reset: renewal), reading(11, 0, 7, reset: renewal)]] {
+            XCTAssertNil(BurnForecast.usualActiveRate(samples: twoDays + invalid, now: end, calendar: calendar))
+        }
+    }
+
     func testHotWhenWellAboveUsual() {
         XCTAssertTrue(BurnForecast.isBurningHot(recent: 9, usual: 3))
         XCTAssertFalse(BurnForecast.isBurningHot(recent: 3.5, usual: 3))

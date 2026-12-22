@@ -53,8 +53,8 @@ struct DialsLook: View {
                                 Text(FreeResetLine.text(row))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
-                                Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+                            if row.usage.provider == .claude {
+                                ClaudeResetActions()
                             }
                         }
                     }

@@ -289,6 +289,7 @@ struct SettingsPane: View {
     @AppStorage(AlertSettings.runOutKey) private var alertRunOut = true
     @AppStorage(AlertSettings.weekResetKey) private var alertWeekReset = true
     @AppStorage(AlertSettings.resetLapseKey) private var alertResetLapse = true
+    @AppStorage(AlertSettings.switchWorkKey) private var alertSwitchWork = false
     @AppStorage(AlertSettings.sensitivityKey) private var alertSensitivity = BurnSensitivity.balanced.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginItemError: String?
@@ -327,10 +328,15 @@ struct SettingsPane: View {
             Toggle("Tell me when a week renews", isOn: $alertWeekReset)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Toggle("Remind me the day before a free reset would go unused", isOn: $alertResetLapse)
+            Toggle("Remind me before my last chance to use a free reset", isOn: $alertResetLapse)
                 .font(.caption)
                 .toggleStyle(.checkbox)
-            Text("Covers Claude, ChatGPT and Grok. Each alert is sent once: run-out and renewal once per week, burning fast at most every 3 hours.")
+            Toggle("Suggest a switch before an allowance renews", isOn: $alertSwitchWork)
+                .font(.caption).toggleStyle(.checkbox)
+                .onChange(of: alertSwitchWork) { _, enabled in
+                    if enabled && !state.isScreenshot { Notifications.requestAuthorizationIfNeeded() }
+                }
+            Text("Switch suggestions arrive once in the last two useful hours. Run-out and renewal alerts arrive once a week, fast-use alerts at most every 3 hours.")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Launch at login", isOn: $launchAtLogin)

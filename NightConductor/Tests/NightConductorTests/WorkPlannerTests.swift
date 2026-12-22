@@ -94,9 +94,9 @@ final class WorkPlannerTests: XCTestCase {
                                                             schedule: workweek, now: now, calendar: local))
         XCTAssertEqual(result.kind, .shiftWork)
         XCTAssertEqual(result.provider, .chatgpt)
-        XCTAssertEqual(result.headline, "Shift suitable work to ChatGPT")
+        XCTAssertEqual(result.headline, "Try ChatGPT for your next task")
         XCTAssertTrue(result.detail.contains("ChatGPT is 24% used and Claude is 81% used"), result.detail)
-        XCTAssertTrue(result.detail.contains("Your scheduled work ends Thu"), result.detail)
+        XCTAssertTrue(result.detail.contains("Work ends Thu"), result.detail)
         XCTAssertTrue(result.detail.contains("renews in 10h (Fri"), result.detail)
         XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
         XCTAssertEqual(result.exactDeadline, renewal)
@@ -122,20 +122,22 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertFalse(result.detail.contains("scheduled work"), result.detail)
     }
 
-    func testAfterHoursFallbackIsBoundedAndRequiresCurrentReadings() {
+    func testBackupSurvivesAfterHoursButRejectsExpiredOrStaleReadings() {
         let local = calendar()
         let now = date(11, 0, calendar: local)
         let claude = usage(.claude, 90, readAt: now, renewal: date(15, 12, calendar: local))
-        for (seconds, expected) in [(0.0, false), (1.0, true), (7200.0, true), (7201.0, false)] {
+        for (seconds, expected) in [(0.0, false), (1.0, true), (7200.0, true), (7201.0, true)] {
             let chatgpt = usage(.chatgpt, 30, readAt: now, renewal: now.addingTimeInterval(seconds))
             let result = WorkPlanner.recommendation(usages: [claude, chatgpt], assessments: [:],
                                                     schedule: workweek, now: now, calendar: local)
-            XCTAssertEqual(result != nil, expected, "renewal in \(seconds) seconds")
+            XCTAssertEqual(result?.kind == .shiftWork, expected, "renewal in \(seconds) seconds")
         }
         let stale = usage(.chatgpt, 30, readAt: now.addingTimeInterval(-25 * 3600),
                           renewal: now.addingTimeInterval(3600))
-        XCTAssertNil(WorkPlanner.recommendation(usages: [claude, stale], assessments: [:],
-                                               schedule: workweek, now: now, calendar: local))
+        let plan = WorkPlanner.recommendation(usages: [claude, stale], assessments: [:],
+                                               schedule: workweek, now: now, calendar: local)
+        XCTAssertEqual(plan?.kind, .pace)
+        XCTAssertEqual(plan?.provider, .claude)
     }
 
     func testWorkingLateCanUseAConfirmedResetBeforeItsActualExpiry() throws {
@@ -151,11 +153,11 @@ final class WorkPlannerTests: XCTestCase {
         XCTAssertNil(result.practicalDeadline)
         XCTAssertEqual(result.exactDeadline, expiry)
         XCTAssertEqual(result.exactRenewal, renewal)
-        XCTAssertEqual(result.headline, "Use Claude’s free reset before it expires")
+        XCTAssertEqual(result.headline, "Claude’s free reset expires soon")
         XCTAssertFalse(result.detail.contains("end of work"), result.detail)
         claude.freeResets = []
-        XCTAssertNil(WorkPlanner.recommendation(usages: [claude], assessments: [:],
-                                               schedule: workweek, now: now, calendar: local))
+        XCTAssertEqual(WorkPlanner.recommendation(usages: [claude], assessments: [:],
+                                                schedule: workweek, now: now, calendar: local)?.kind, .pace)
     }
 
     func testWaitUntilTheLastCurrentOrUpcomingShift() {
@@ -165,8 +167,12 @@ final class WorkPlannerTests: XCTestCase {
                         usage(.claude, 83, readAt: now, renewal: nil)]
         XCTAssertNil(WorkPlanner.recommendation(usages: readings, assessments: [:], schedule: workweek,
                                                now: now, calendar: local))
-        XCTAssertNotNil(WorkPlanner.recommendation(usages: readings, assessments: [:], schedule: workweek,
-                                                  now: date(9, 20, calendar: local), calendar: local))
+        let later = date(9, 20, calendar: local)
+        XCTAssertNil(WorkPlanner.recommendation(usages: readings, assessments: [:], schedule: workweek,
+                                               now: later, calendar: local), "Three-hour-old data cannot trigger a switch")
+        let refreshed = readings.map { usage($0.provider, $0.weekly.utilization, readAt: later, renewal: $0.weekly.resetsAt) }
+        XCTAssertEqual(WorkPlanner.recommendation(usages: refreshed, assessments: [:], schedule: workweek,
+                                                 now: later, calendar: local)?.kind, .shiftWork)
     }
 
     func testUnknownWorkHoursUseExactNearTermRenewalOnly() throws {
@@ -264,10 +270,10 @@ final class WorkPlannerTests: XCTestCase {
                                                             schedule: workweek, now: now, calendar: local))
         XCTAssertEqual(result.kind, .useReset)
         XCTAssertEqual(result.provider, .claude)
-        XCTAssertEqual(result.headline, "Use Claude’s free reset before you finish work")
-        XCTAssertTrue(result.detail.contains("free reset expires in 9h (Fri"), result.detail)
-        XCTAssertTrue(result.detail.contains("before work ends in 1h (Thu"), result.detail)
-        XCTAssertTrue(result.detail.contains("restore about 87% of the weekly allowance"), result.detail)
+        XCTAssertEqual(result.headline, "Review Claude’s reset before work ends")
+        XCTAssertTrue(result.detail.contains("The reset expires in 9h (Fri"), result.detail)
+        XCTAssertTrue(result.detail.contains("Work ends in 1h (Thu"), result.detail)
+        XCTAssertTrue(result.detail.contains("restore about 87% of your allowance"), result.detail)
         XCTAssertEqual(result.exactDeadline, expiry)
         XCTAssertEqual(result.exactRenewal, renewal)
         XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
@@ -295,12 +301,15 @@ final class WorkPlannerTests: XCTestCase {
         let renewal = date(11, 2, calendar: local)
         var claude = usage(.claude, 92, readAt: now, renewal: renewal)
         claude.freeResets = [FreeReset(id: "reported", title: "Weekly reset", expiresAt: date(12, 20, calendar: local))]
+        XCTAssertNil(WorkPlanner.recommendation(usages: [claude], assessments: [:], schedule: workweek,
+                                               now: now, calendar: local), "Friday is available after renewal")
+        let fridayOff = WorkSchedule(startHour: 9, endHour: 18, weekdays: Set(2...5))
         let result = try XCTUnwrap(WorkPlanner.recommendation(usages: [claude], assessments: [:],
-                                                            schedule: workweek, now: now, calendar: local))
+                                                            schedule: fridayOff, now: now, calendar: local))
         XCTAssertEqual(result.exactDeadline, renewal)
         XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
-        XCTAssertTrue(result.detail.contains("free reset expires in 2d 3h (Sat"), result.detail)
-        XCTAssertTrue(result.detail.contains("Claude renews in 9h (Fri"), result.detail)
+        XCTAssertTrue(result.detail.contains("The reset expires in 2d 3h (Sat"), result.detail)
+        XCTAssertTrue(result.detail.contains("week renews Fri"), result.detail)
     }
 
     func testNoResetActionForUnconfirmedOrLowValueGrant() {
@@ -314,8 +323,10 @@ final class WorkPlannerTests: XCTestCase {
         for (used, grants) in [(92.0, []), (92, [expired]), (92, [unknownExpiry]), (92, [modelOnly]), (24, [live])] {
             var claude = usage(.claude, used, readAt: now, renewal: date(15, 2, calendar: local))
             claude.freeResets = grants
-            XCTAssertNil(WorkPlanner.recommendation(usages: [claude], assessments: [:], schedule: workweek,
-                                                   now: now, calendar: local))
+            let plan = WorkPlanner.recommendation(usages: [claude], assessments: [:], schedule: workweek,
+                                                  now: now, calendar: local)
+            XCTAssertEqual(plan?.kind, used >= 90 ? .pace : nil)
+            XCTAssertFalse(plan?.detail.contains("reset") ?? false)
         }
     }
 
@@ -332,7 +343,7 @@ final class WorkPlannerTests: XCTestCase {
             let result = WorkPlanner.recommendation(usages: [claude], assessments: [.claude: assessment],
                                                     schedule: workweek, now: now, calendar: local)
             if used < 85 {
-                XCTAssertNil(result, "A forecast must not waive the existing reset-value threshold")
+                XCTAssertEqual(result?.kind, .pace, "A forecast must not waive the existing reset-value threshold")
             } else {
                 let advice = try XCTUnwrap(result)
                 XCTAssertEqual(advice.kind, .planReset)
@@ -358,8 +369,8 @@ final class WorkPlannerTests: XCTestCase {
                 XCTAssertEqual(result.kind, expected)
                 XCTAssertEqual(result.practicalDeadline, date(10, 18, calendar: local))
                 XCTAssertEqual(result.exactDeadline, expiry)
-                XCTAssertTrue(result.detail.contains("Use it before work ends in 8h (Thu"), result.detail)
-                XCTAssertTrue(result.detail.contains("Its free reset expires in 16h (Fri"), result.detail)
+                XCTAssertTrue(result.detail.contains("Work ends in 8h (Thu"), result.detail)
+                XCTAssertTrue(result.detail.contains("The reset expires in 16h (Fri"), result.detail)
                 XCTAssertEqual(result.detail.contains("If you hit the limit sooner, use the reset then"),
                                expected == .planReset, result.detail)
             }

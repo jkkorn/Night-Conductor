@@ -68,7 +68,7 @@ final class ResetWatchTests: XCTestCase {
     func testFreeResetHonestyPerProvider() {
         XCTAssertEqual(ResetWatch.freeResetNote(provider: .chatgpt, available: 1), "1 free reset available. Use it in Codex when you want.")
         XCTAssertEqual(ResetWatch.freeResetNote(provider: .chatgpt, available: 0), "No free resets right now.")
-        XCTAssertTrue(ResetWatch.freeResetNote(provider: .claude, available: 0).contains("only inside Claude"))
+        XCTAssertTrue(ResetWatch.freeResetNote(provider: .claude, available: 0).contains("Reset count unknown"))
         XCTAssertTrue(ResetWatch.freeResetNote(provider: .grok, available: 0).contains("doesn't report"))
     }
 }

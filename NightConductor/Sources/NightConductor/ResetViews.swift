@@ -134,17 +134,31 @@ struct FreeResetRow: View {
                 // A tip reads as a tip; only "act within two days" is warm.
                 .foregroundStyle(row.urgent ? Color.orange : row.wantsAction ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
-                Link(destination: UsageSummary.claudeUsagePage) {
-                    Label("Check in Claude", systemImage: "arrow.up.forward.app").font(.caption)
+            if row.usage.provider == .claude { ClaudeResetActions() }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct ClaudeResetActions: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        HStack(spacing: Design.m) {
+            if !state.isScreenshot, ClaudeUsagePage.isEnabled, !ClaudeUsagePage.isTrusted {
+                Button("Allow Accessibility…") {
+                    ClaudeUsagePage.requestAccess()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
-                .help("Opens your usage page on claude.ai. Night Conductor never redeems a reset for you.")
+                .controlSize(.small)
+                .help("Allow Night Conductor to check the visible Usage page in the Claude app.")
             }
+            Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+                .help("Opens Claude’s usage page in your browser. You choose whether to use a reset.")
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Check in Claude") {
-            if row.usage.provider == .claude { NSWorkspace.shared.open(UsageSummary.claudeUsagePage) }
-        }
+        .font(.caption)
     }
 }
 

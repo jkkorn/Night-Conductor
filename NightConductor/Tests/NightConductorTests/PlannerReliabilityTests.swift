@@ -107,8 +107,8 @@ final class PlannerReliabilityTests: XCTestCase {
 
     func testEqualRedeemDeadlinesChooseTheFirstCreditToExpireEvenIfOrderChanges() {
         var reading = usage()
-        let first = FreeReset(id: "first", title: "Full reset", expiresAt: now.addingTimeInterval(96 * hour))
-        let later = FreeReset(id: "later", title: "Full reset", expiresAt: now.addingTimeInterval(120 * hour))
+        let first = FreeReset(id: "first", title: "Full reset", expiresAt: now.addingTimeInterval(80 * hour))
+        let later = FreeReset(id: "later", title: "Full reset", expiresAt: now.addingTimeInterval(85 * hour))
         for order in [[later, first], [first, later]] {
             reading.freeResets = order
             XCTAssertEqual(ResetPlanner.advice(for: reading, runsOutAt: nil, now: now),

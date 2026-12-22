@@ -94,10 +94,8 @@ struct AgendaLook: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if rows.contains(where: { $0.usage.provider == .claude && ($0.usage.freeResets.isEmpty
-                || ResetInventorySummary(resets: $0.usage.freeResets).scopeNote != nil) }) {
-                Link("claude free resets: check in claude ↗", destination: UsageSummary.claudeUsagePage)
-                    .font(mono).foregroundStyle(Self.dim)
+            if rows.contains(where: { $0.usage.provider == .claude }) {
+                ClaudeResetActions()
             }
             Rectangle().fill(Self.paper.opacity(0.12)).frame(height: 1)
             PopoverFooter(showSettings: $showSettings)
@@ -132,7 +130,7 @@ struct AgendaLook: View {
         case .weekResets: return "\(name) week renews (\(ResetWatch.short(to: e.date)))"
         case .runsOut: return "\(name) runs out"
         case .redeemBy: return "last moment to use \(name)'s free reset"
-        case .resetExpires: return "\(name) free reset expires"
+        case .resetExpires: return e.text.lowercased()
         }
     }
 
@@ -143,11 +141,11 @@ struct AgendaLook: View {
         case .spendThenRedeem where e.kind == .redeemBy && row.likelyUnused:
             return "likely goes unused at your pace"
         case .spendThenRedeem(_, _, let room) where e.kind == .redeemBy:
-            return "spend the \(Int(room.rounded()))% left first"
+            return "\(SafeNumber.int(100 - room))% used · use your allowance first"
         case .redeemWhenOut(_, let out, _) where e.kind == .redeemBy:
             return "you run out \(ResetWatch.deadline(out, now: Date()).lowercased()): use it then"
         case .redeemNow where e.kind == .redeemBy:
-            return "you're near the limit: use it now"
+            return "use it if you need more this week"
         case .coverShortfall(_, let n) where e.kind == .runsOut:
             return Self.shortfallLine(available: n)
         default: return nil

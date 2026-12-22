@@ -53,7 +53,7 @@ enum ResetWatch {
                 ? "1 free reset available. Use it in Codex when you want."
                 : "\(available) free resets available. Use them in Codex when you want."
         case .claude:
-            return "Unknown here: Anthropic shows them only inside Claude."
+            return "Reset count unknown. Check Claude or turn on the reader in Settings."
         case .grok:
             return "Grok doesn't report free resets."
         }

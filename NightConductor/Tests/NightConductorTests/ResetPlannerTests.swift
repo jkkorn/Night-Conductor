@@ -38,22 +38,32 @@ final class ResetPlannerTests: XCTestCase {
         XCTAssertEqual(a, .spendThenRedeem(reset: r, deadline: r.expiresAt!, roomLeft: 40))
     }
 
-    // Expires shortly AFTER the natural reset: by then the new week is barely
-    // used, so the reset would be wasted. Redeem it before the natural reset.
-    func testExpiringJustAfterTheNaturalResetUsesTheNaturalResetAsDeadline() {
+    // Even without working hours, a full day after renewal can hold useful work.
+    func testKeepAResetWithADayAfterNaturalRenewal() {
         let r = reset("a", expiresIn: 4 * day)
-        let a = advise(usage(50, resetsIn: 3 * day, resets: [r]))
-        XCTAssertEqual(a, .spendThenRedeem(reset: r, deadline: now.addingTimeInterval(3 * day), roomLeft: 50))
+        for used in [50.0, 95.0] {
+            XCTAssertEqual(advise(usage(used, resetsIn: 3 * day, resets: [r])), .keep(count: 1, nextExpiry: r.expiresAt))
+        }
     }
 
-    // At risk, and you'll run out before the deadline anyway: use it then.
-    // (The real account on 2026-12-03: 10% used, runs out Tue, reset lapses
-    // 2.5 days into next week.)
-    func testRunningOutBeforeTheDeadlineSaysUseItThen() {
+    // The credit is still available after renewal, but a forecast gap can justify using it earlier.
+    func testRunningOutBeforeRenewalCanStillJustifyUsingASavedGrant() {
         let r = reset("a", expiresIn: 9 * day)
         let out = now.addingTimeInterval(4 * day)
         XCTAssertEqual(advise(usage(10, resetsIn: 6.5 * day, resets: [r]), runsOutAt: out),
-                       .redeemWhenOut(reset: r, runsOutAt: out, deadline: now.addingTimeInterval(6.5 * day)))
+                       .coverShortfall(runsOutAt: out, count: 1))
+        let earlier = reset("b", expiresIn: 5 * day)
+        XCTAssertEqual(advise(usage(10, resetsIn: 6.5 * day, resets: [earlier]), runsOutAt: out),
+                       .redeemWhenOut(reset: earlier, runsOutAt: out, deadline: earlier.expiresAt!))
+    }
+
+    func testDoNotSpendASurvivingGrantMinutesBeforeFreeRenewal() {
+        let grant = reset("soon", expiresIn: 2 * 3600)
+        for used in [92.0, 100.0] {
+            let u = usage(used, resetsIn: 600, resets: [grant])
+            XCTAssertEqual(advise(u, runsOutAt: now.addingTimeInterval(120)), .keep(count: 1, nextExpiry: grant.expiresAt))
+            XCTAssertNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: nil, sent: [], now: now, calendar: .current))
+        }
     }
 
     // Near the limit with an at-risk reset: use it now.
@@ -99,7 +109,7 @@ final class ResetPlannerTests: XCTestCase {
     func testSpendSentenceSaysHowMuchAndBy() {
         let r = reset("a", expiresIn: 2 * day)
         let s = ResetPlanner.sentence(.spendThenRedeem(reset: r, deadline: r.expiresAt!, roomLeft: 40), provider: .chatgpt, now: now)
-        XCTAssertTrue(s.contains("40%"), s)
+        XCTAssertTrue(s.contains("60% used"), s)
         XCTAssertTrue(s.contains("in 2d"), s)
         XCTAssertFalse(s.contains("% a day"), s)
         XCTAssertFalse(s.contains("\u{2014}"), "no em dashes")
@@ -141,6 +151,110 @@ final class LapseAlertTests: XCTestCase {
     }
 }
 
+final class ScheduledResetTests: XCTestCase {
+    private let office = WorkSchedule(startHour: 9, endHour: 17, weekdays: Set(2...6))
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
+    // December 10, 11 and 14 are Thursday, Friday and Monday respectively.
+    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        utc.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    private func usage(at now: Date, renews: Date, expires: Date, used: Double = 92) -> ProviderUsage {
+        var u = ProviderUsage(provider: .claude, source: "Test", plan: nil,
+                              weekly: UsageWindow(utilization: used, resetsAt: renews), readAt: now)
+        u.freeResets = [FreeReset(id: "weekly", title: "Weekly reset", expiresAt: expires)]
+        return u
+    }
+
+    func testSundayExpiryGetsOneFridayReminderInsideWorkingHours() throws {
+        let expiry = date(13, 12)
+        func reminder(_ now: Date, sent: Set<String> = []) -> (key: String, body: String)? {
+            let account = usage(at: now, renews: date(15, 2), expires: expiry)
+            return ResetPlanner.lapseReminder(for: account, runsOutAt: nil, schedule: office,
+                                               sent: sent, now: now, calendar: utc)
+        }
+        XCTAssertNil(reminder(date(10, 16)))
+        XCTAssertNil(reminder(date(11, 8, 59)))
+        let first = try XCTUnwrap(reminder(date(11, 9)))
+        XCTAssertTrue(first.body.contains("Work ends in 8h (Fri"), first.body)
+        XCTAssertTrue(first.body.contains("expires in 2d 3h (Sun"), first.body)
+        XCTAssertNil(reminder(date(11, 10), sent: [first.key]))
+        XCTAssertNil(reminder(date(11, 17)))
+        XCTAssertNil(reminder(date(13, 10)))
+    }
+
+    func testOvernightShiftReminderIncludesActualExpiration() throws {
+        let night = WorkSchedule(startHour: 22, endHour: 3, weekdays: [6])
+        let expiry = date(12, 4)
+        let now = date(12, 1)
+        let u = usage(at: now, renews: date(14, 11), expires: expiry)
+        let reminder = try XCTUnwrap(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: night,
+                                                               sent: [], now: now, calendar: utc))
+        XCTAssertTrue(reminder.body.contains("Work ends in 2h (Sat"), reminder.body)
+        XCTAssertTrue(reminder.body.contains("expires in 3h (Sat"), reminder.body)
+    }
+
+    func testCarryDecisionDependsOnUsableWorkAfterRenewal() throws {
+        let now = date(10, 15)
+        let renewal = date(11, 2)
+        let expiry = date(11, 10)
+        let account = usage(at: now, renews: renewal, expires: expiry)
+        let keep = ResetPlanner.advice(for: account, runsOutAt: nil, now: now, schedule: office, calendar: utc)
+        XCTAssertEqual(keep, .keep(count: 1, nextExpiry: expiry))
+        XCTAssertNil(ResetPlanner.lapseReminder(for: account, runsOutAt: nil, schedule: office, sent: [], now: now, calendar: utc))
+
+        let fridayOff = WorkSchedule(startHour: 9, endHour: 17, weekdays: Set(2...5))
+        let reminder = try XCTUnwrap(ResetPlanner.lapseReminder(for: account, runsOutAt: nil, schedule: fridayOff,
+                                                               sent: [], now: now, calendar: utc))
+        XCTAssertTrue(reminder.body.contains("Work ends in 2h (Thu"), reminder.body)
+        XCTAssertTrue(reminder.body.contains("week renews in 11h (Fri"), reminder.body)
+        XCTAssertTrue(reminder.body.contains("expires in 19h (Fri"), reminder.body)
+        let events = ResetPlanner.agenda(rows: [(account, nil)], now: now, schedule: fridayOff, calendar: utc)
+        XCTAssertEqual(events.map(\.kind), [.weekResets, .resetExpires])
+        XCTAssertEqual(events.map(\.date), [renewal, expiry])
+    }
+
+    func testFreeRenewalOverWeekendDoesNotJustifyUsingSavedReset() {
+        let now = date(11, 16, 40)
+        let renewal = date(14, 2)
+        let expiry = date(16, 14)
+        for used in [95.0, 100.0] {
+            let account = usage(at: now, renews: renewal, expires: expiry, used: used)
+            let advice = ResetPlanner.advice(for: account, runsOutAt: date(11, 16, 45), now: now,
+                                              schedule: office, calendar: utc)
+            XCTAssertEqual(advice, .keep(count: 1, nextExpiry: expiry))
+        }
+        let earlier = date(11, 15)
+        let busy = usage(at: earlier, renews: renewal, expires: expiry, used: 100)
+        XCTAssertEqual(ResetPlanner.advice(for: busy, runsOutAt: nil, now: earlier, schedule: office, calendar: utc),
+                       .atLimit(wait: renewal.timeIntervalSince(earlier), count: 1))
+    }
+
+    func testScheduleNeverOverridesAvailabilityOrScope() {
+        let now = date(11, 10)
+        var u = usage(at: now, renews: date(15, 2), expires: date(13, 10))
+        let justFresh = now.addingTimeInterval(3600)
+        XCTAssertNotNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: office, sent: [], now: justFresh, calendar: utc))
+        let stale = justFresh.addingTimeInterval(1)
+        XCTAssertEqual(ResetPlanner.advice(for: u, runsOutAt: nil, now: stale), .readingUnavailable)
+        XCTAssertNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: office, sent: [], now: stale, calendar: utc))
+        XCTAssertNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: office, sent: [], now: now.addingTimeInterval(-1), calendar: utc))
+        u.cannotRefresh = true
+        XCTAssertNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: office, sent: [], now: now, calendar: utc))
+        u.cannotRefresh = false
+        for title in ["Fable reset", "Unknown reset"] {
+            u.freeResets = [FreeReset(id: "other", title: title, expiresAt: date(13, 10))]
+            XCTAssertNil(ResetPlanner.lapseReminder(for: u, runsOutAt: nil, schedule: office, sent: [], now: now, calendar: utc))
+        }
+    }
+}
+
 /// Regression tests for the independent review of the overhaul.
 final class PlannerReviewFixTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -165,13 +279,14 @@ final class PlannerReviewFixTests: XCTestCase {
 
     // #2: in the carry window the sentence names the REAL expiry, not the renewal.
     func testCarryWindowSentenceNamesTheRealExpiry() {
-        let expires = now.addingTimeInterval(4 * day)
+        let expires = now.addingTimeInterval(3 * day + 6 * 3600)
         let r = FreeReset(id: "a", title: "Full reset", expiresAt: expires)
         let a = ResetPlanner.advice(for: usage(95, resetsIn: 3 * day, resets: [r]), runsOutAt: nil, now: now)
         let s = ResetPlanner.sentence(a, provider: .chatgpt, now: now)
         let expiryText = expires.formatted(.dateTime.weekday(.abbreviated).hour().minute())
         XCTAssertTrue(s.contains("expires \(expiryText)"), s)
-        XCTAssertTrue(s.contains("just after your week renews"), s)
+        XCTAssertTrue(s.contains("Your week renews first"), s)
+        XCTAssertEqual(ResetPlanner.deadline(of: a), expires)
     }
 
     // #3: no known renewal (old cached reading): a far-off reset isn't urgent.
@@ -304,7 +419,7 @@ final class RealisticAdviceTests: XCTestCase {
         let renews = now.addingTimeInterval(1.7 * day)
         var u = ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: nil,
                               weekly: UsageWindow(utilization: 23, resetsAt: renews), readAt: now)
-        let r = FreeReset(id: "a", title: "Full reset", expiresAt: renews.addingTimeInterval(2.4 * day))
+        let r = FreeReset(id: "a", title: "Full reset", expiresAt: renews)
         u.freeResets = [r]
         let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
         let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
@@ -321,7 +436,7 @@ final class RealisticAdviceTests: XCTestCase {
         u.freeResets = [FreeReset(id: "a", title: "Full reset", expiresAt: renews)]
         let advice = ResetPlanner.advice(for: u, runsOutAt: nil, now: now)
         let s = ResetPlanner.sentence(advice, provider: .chatgpt, now: now, usage: u)
-        XCTAssertTrue(s.contains("30% available"), s)
+        XCTAssertTrue(s.contains("70% used"), s)
         XCTAssertFalse(s.contains("unused"), s)
     }
 }

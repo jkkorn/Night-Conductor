@@ -49,12 +49,12 @@ extension AppState {
         return providers.map { u in
             let a = assessments[u.provider] ?? .unknown
             return PlannerRow(usage: u, assessment: a,
-                              advice: ResetPlanner.advice(for: u, runsOutAt: a.runsOutAt, now: now))
+                              advice: ResetPlanner.advice(for: u, runsOutAt: a.runsOutAt, now: now, schedule: workSchedule))
         }
     }
 
     var plannerEvents: [PlannerEvent] {
-        ResetPlanner.agenda(rows: plannerRows.map { ($0.usage, $0.runsOutAt) }, now: Date())
+        ResetPlanner.agenda(rows: plannerRows.map { ($0.usage, $0.runsOutAt) }, now: Date(), schedule: workSchedule)
     }
 
     /// The single most useful thing to do right now, if anything.
@@ -99,9 +99,9 @@ enum FreeResetLine {
             guard ClaudeUsagePage.isEnabled else { return ResetWatch.freeResetNote(provider: .claude, available: 0) }
             // Say the one thing that's actually missing.
             if !ClaudeUsagePage.isTrusted {
-                return "One step left: in Night Conductor's Settings, click \u{201C}Allow Accessibility\u{201D}."
+                return "Reset count unknown. Allow access, then open Settings → Usage in the Claude app."
             }
-            if let page = ClaudeUsagePage.stored(now: now), page.inventoryIsFresh {
+            if let page = ClaudeUsagePage.stored(now: now), page.inventoryIsFresh, page.resets.isEmpty {
                 return "No free resets on Claude's Usage page at \(page.readAt.formatted(date: .omitted, time: .shortened))."
             }
             return "Bring Claude's Settings → Usage to the front to read your free resets."
@@ -141,7 +141,7 @@ struct PopoverFooter: View {
                 .accessibilityIdentifier("weeklyRecapButton")
                 Spacer()
                 if let tick = state.lastTick {
-                    Text("\(state.providers.isEmpty ? "Checked" : "Updated") \(tick.formatted(date: .omitted, time: .shortened))")
+                    Text("Checked \(tick.formatted(date: .omitted, time: .shortened))")
                         .font(.caption).foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                 }

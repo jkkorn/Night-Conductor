@@ -43,7 +43,7 @@ struct LedgerLook: View {
             .padding(.bottom, Design.m)
 
             WorkPlanningPanel(style: .ledger)
-                .padding(.bottom, state.workRecommendation == nil && state.workSchedule == nil ? 0 : Design.m)
+                .padding(.bottom, rows.isEmpty ? 0 : Design.m)
             if state.claudeReadingIsStale { signInNotice.padding(.bottom, Design.m) }
 
             if !rows.isEmpty {
@@ -115,8 +115,8 @@ struct LedgerLook: View {
                             .font(.caption)
                             .foregroundStyle(row.urgent ? Self.amberText : row.wantsAction ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if row.usage.provider == .claude, row.usage.freeResets.isEmpty || inventory.scopeNote != nil {
-                            Link("Open Claude ↗", destination: UsageSummary.claudeUsagePage).font(.caption)
+                        if row.usage.provider == .claude {
+                            ClaudeResetActions()
                         }
                     }
                 }

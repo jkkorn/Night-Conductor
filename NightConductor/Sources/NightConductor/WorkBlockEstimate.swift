@@ -9,11 +9,12 @@ enum WorkBlockEstimate: Equatable, Sendable {
     case limitBeforeRenewal(Date)
     case learning
     case estimate(projectedUsed: Double, tight: Bool)
+    case scenarios(typical: Double, busy: Double)
 
     static let durations = [30, 60, 120, 240]
 
     static func evaluate(usage: ProviderUsage, assessment: BurnAssessment,
-                         minutes: Int, now: Date) -> WorkBlockEstimate {
+                         minutes: Int, now: Date, samples: [UsageSample] = []) -> WorkBlockEstimate {
         guard durations.contains(minutes), now.timeIntervalSinceReferenceDate.isFinite,
               usage.canAdvise(now: now) else { return .refresh }
 
@@ -48,11 +49,54 @@ enum WorkBlockEstimate: Equatable, Sendable {
             return reachesLimitFirst ? .limitBeforeRenewal(renewal) : .renewsDuringBlock(renewal)
         }
         let projected = used + rate * Double(minutes) / 60
-        if projected >= 100 {
+        if let history = observedCosts(samples: samples, minutes: minutes, through: usage.readAt) {
+            let typical = used + history.median
+            let busy = max(projected, used + history.high)
+            if typical < 100 {
+                return .scenarios(typical: min(99, typical.rounded()),
+                                  busy: busy >= 100 ? 100 : min(99, busy.rounded()))
+            }
             return .estimate(projectedUsed: 100, tight: true)
         }
+        if projected >= 100 { return .estimate(projectedUsed: 100, tight: true) }
         // Whole percentages only. Don't round an estimate into exhaustion.
         let displayed = min(99, projected.rounded())
         return .estimate(projectedUsed: displayed, tight: displayed >= ResetPlanner.nearLimit)
+    }
+
+    /// UsageSampleLog supplies ordered samples. Measure independent active
+    /// blocks without projecting a single burst across several hours.
+    static func observedCosts(samples: [UsageSample], minutes: Int, through end: Date)
+        -> (median: Double, high: Double)? {
+        guard durations.contains(minutes) else { return nil }
+        let duration = Double(minutes * 60)
+        let earliest = end.addingTimeInterval(-UsageSampleLog.maxAge)
+        var start: UsageSample?
+        var previous: UsageSample?
+        var costs = [Double]()
+        for s in samples {
+            defer { previous = s }
+            guard s.at >= earliest, s.at <= end, (0..<100).contains(s.percent),
+                  let renewal = s.resetsAt, renewal.timeIntervalSinceReferenceDate.isFinite,
+                  renewal > s.at, renewal.timeIntervalSince(s.at) <= WorkingPace.maxWindow else {
+                // Hitting the cap can hide additional demand.
+                start = nil
+                continue
+            }
+            guard let first = start, let prior = previous, let original = first.resetsAt,
+                  abs(original.timeIntervalSince(renewal)) <= 60, original > s.at,
+                  s.percent >= prior.percent, s.at > prior.at, s.at.timeIntervalSince(prior.at) <= 25 * 60,
+                  s.at.timeIntervalSince(first.at) <= duration + 300 else {
+                start = s
+                continue
+            }
+            guard s.at.timeIntervalSince(first.at) >= duration - 300 else { continue }
+            if s.percent > first.percent { costs.append(s.percent - first.percent) }
+            start = s
+        }
+        guard costs.count >= 8 else { return nil }
+        let recent = costs.suffix(16).sorted()
+        let mid = (recent[(recent.count - 1) / 2] + recent[recent.count / 2]) / 2
+        return (mid, recent[Int(ceil(Double(recent.count) * 0.85)) - 1])
     }
 }

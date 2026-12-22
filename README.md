@@ -47,9 +47,12 @@ burning fast or projected to run out. When a switch would not help, you may
 see a suggested meter reading to stay under by the end of a workday.
 
 Open **Plan a work block** to compare 30 minutes, one hour, two hours or four
-hours of continuous work. Each estimate uses that account’s usual busy hour
-or its most recent observed hourly rate, whichever is higher. A possible
-interruption before renewal is flagged separately. Different tasks consume
+hours. **Typical** uses the median observed change from the latest 8 to 16
+active blocks of that length on each account. **Busy** uses the higher of
+the 85th percentile of those blocks and the projection from your usual or
+latest busy hour. With fewer blocks, only the hourly projection is available.
+The two scenarios are estimates. A possible interruption before renewal is
+flagged separately. Different tasks consume
 different amounts, so this is a planning estimate. The app never moves work
 between models or assumes that one plan’s percentage buys the same work as
 another’s.

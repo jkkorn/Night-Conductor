@@ -110,36 +110,61 @@ struct WorkPlanningPanel: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            Text("Estimated usage at \(now.addingTimeInterval(Double(minutes) * 60).formatted(date: .omitted, time: .shortened))")
-                .font(.caption.bold())
-            ForEach(state.providers) { usage in
-                let result = WorkBlockEstimate.evaluate(usage: usage, assessment: state.assessments[usage.id] ?? .unknown,
-                                                        minutes: minutes, now: now)
-                HStack(spacing: Design.s) {
-                    ProviderIcon(provider: usage.id, size: 14)
-                    Text(usage.id.displayName).fontWeight(.medium)
-                    Spacer(minLength: Design.s)
-                    if result.isTight { Image(systemName: "exclamationmark.triangle").accessibilityLabel("Close to limit") }
-                    Text(result.label).monospacedDigit().multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .trailing, horizontalSpacing: Design.m, verticalSpacing: Design.m) {
+                GridRow {
+                    Text("By \(now.addingTimeInterval(Double(minutes) * 60).formatted(date: .omitted, time: .shortened))")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .gridColumnAlignment(.leading)
+                    Text("Typical").frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("Busy").frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .font(.caption)
-                .accessibilityElement(children: .combine)
+                .fontWeight(.semibold)
+                ForEach(state.providers) { usage in
+                    let result = WorkBlockEstimate.evaluate(usage: usage, assessment: state.assessments[usage.id] ?? .unknown,
+                                                            minutes: minutes, now: now,
+                                                            samples: state.sampleLog.samples(for: usage.id))
+                    GridRow {
+                        HStack(spacing: Design.s) {
+                            ProviderIcon(provider: usage.id, size: 14)
+                            Text(usage.id.displayName).fontWeight(.medium)
+                        }
+                        if case .scenarios(let typical, let busy) = result {
+                            Text(UsageWording.used(typical))
+                            blockValue(busy)
+                        } else if case .estimate(let used, _) = result, used < 100 {
+                            Text("Learning").accessibilityLabel("Needs more history for a typical block")
+                            blockValue(used)
+                        } else {
+                            Text(result.label)
+                                .gridCellColumns(2)
+                                .multilineTextAlignment(.trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(usage.id.displayName). \(result.label)")
+                }
             }
-            Text("Based on your usual busy hour or your last hour, whichever was higher. Tasks vary.")
+            .font(.caption.monospacedDigit())
+            .frame(maxWidth: .infinity)
+            Text("Typical is based on similar blocks. Busy accounts for heavier use and your latest pace. Both are estimates.")
                 .font(.caption).foregroundStyle(foreground.opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func blockValue(_ percent: Double) -> some View {
+        HStack(spacing: Design.xs) {
+            if percent >= ResetPlanner.nearLimit {
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            }
+            Text(percent >= 100 ? "May hit limit" : UsageWording.used(percent))
+                .multilineTextAlignment(.trailing)
         }
     }
 }
 
 extension WorkBlockEstimate {
-    var isTight: Bool {
-        if case .estimate(_, let tight) = self { return tight }
-        if case .limitBeforeRenewal = self { return true }
-        return self == .atLimit
-    }
-
     var label: String {
         switch self {
         case .refresh: return "Needs a fresh reading"
@@ -148,7 +173,10 @@ extension WorkBlockEstimate {
         case .limitBeforeRenewal(let time): return "May run out before the \(time.formatted(date: .omitted, time: .shortened)) renewal"
         case .learning: return "Needs more history"
         case .estimate(let used, _):
-            return used >= 100 ? "May hit the limit" : "About \(UsageWording.used(used))"
+            return used >= 100 ? "May hit the limit" : "Busy block, about \(UsageWording.used(used)). Learning typical usage."
+        case .scenarios(let typical, let busy):
+            let high = busy >= 100 ? "may hit the limit" : UsageWording.used(busy)
+            return "Typical block, \(UsageWording.used(typical)). Busy block, \(high)."
         }
     }
 }

@@ -98,4 +98,62 @@ final class WorkBlockEstimateTests: XCTestCase {
         XCTAssertEqual(evaluate(reading(96)), .estimate(projectedUsed: 100, tight: true))
         XCTAssertEqual(evaluate(reading(50), minutes: 240, recent: 120), .estimate(projectedUsed: 100, tight: true))
     }
+
+    private func hours(_ costs: [Double]) -> [UsageSample] {
+        var percent = 0.0
+        return (0...costs.count * 4).map { step in
+            if step > 0, step.isMultiple(of: 4) { percent += costs[step / 4 - 1] }
+            let at = now.addingTimeInterval(TimeInterval(step - costs.count * 4) * 900)
+            return UsageSample(at: at, percent: percent, resetsAt: now.addingTimeInterval(86_400))
+        }
+    }
+
+    func testIndependentActiveBlocksMeasureMedianAndHeavyUse() throws {
+        let rows = hours([0, 1, 2, 3, 1, 4, 2, 6, 3])
+        let costs = try XCTUnwrap(WorkBlockEstimate.observedCosts(samples: rows, minutes: 60, through: now))
+        XCTAssertEqual(costs.median, 2.5)
+        XCTAssertEqual(costs.high, 4)
+        XCTAssertNil(WorkBlockEstimate.observedCosts(samples: rows, minutes: 120, through: now))
+        XCTAssertNil(WorkBlockEstimate.observedCosts(samples: rows, minutes: Int.max, through: now))
+        XCTAssertNil(WorkBlockEstimate.observedCosts(samples: rows, minutes: 60, through: now.addingTimeInterval(-1)))
+        let newest = hours([9, 9, 9, 9] + Array(repeating: 1, count: 16))
+        XCTAssertEqual(WorkBlockEstimate.observedCosts(samples: newest, minutes: 60, through: now)?.high, 1)
+    }
+
+    func testCannotLearnAcrossDropRenewalBadReadingSleepOrCap() {
+        let history = hours(Array(repeating: 2, count: 8))
+        func cost(_ list: [UsageSample]) -> Double? {
+            WorkBlockEstimate.observedCosts(samples: list, minutes: 60, through: now)?.median
+        }
+        XCTAssertEqual(cost(history), 2)
+        for value: Double in [0, -1, .nan, 100] {
+            var damaged = history
+            damaged[30] = UsageSample(at: history[30].at, percent: value, resetsAt: history[30].resetsAt)
+            XCTAssertNil(cost(damaged))
+        }
+        var changed = history
+        changed[30] = UsageSample(at: history[30].at, percent: 14, resetsAt: now.addingTimeInterval(90_000))
+        XCTAssertNil(cost(changed))
+        var gap = history
+        gap.remove(at: 30)
+        XCTAssertNil(cost(gap))
+        var capped = history
+        capped[32] = UsageSample(at: now, percent: 100, resetsAt: history[32].resetsAt)
+        XCTAssertNil(cost(capped))
+    }
+
+    func testTypicalAndBusyMustPreserveWarningsAndFreshness() {
+        let rows = hours([1, 2, 1, 2, 1, 6, 8, 2])
+        func scenarios(_ u: ProviderUsage, recent: Double = 2, out: Date? = nil) -> WorkBlockEstimate {
+            let a = BurnAssessment(evenPacePercent: nil, runsOutAt: out, recentRate: recent, usualRate: 3, isBurningHot: false)
+            return .evaluate(usage: u, assessment: a, minutes: 60, now: now, samples: rows)
+        }
+        XCTAssertEqual(scenarios(reading()), .scenarios(typical: 42, busy: 46))
+        XCTAssertEqual(scenarios(reading(), recent: 11), .scenarios(typical: 42, busy: 51))
+        XCTAssertEqual(scenarios(reading(95)), .scenarios(typical: 97, busy: 100))
+        XCTAssertEqual(scenarios(reading(99)), .estimate(projectedUsed: 100, tight: true))
+        XCTAssertEqual(scenarios(reading(age: 3601)), .refresh)
+        XCTAssertEqual(scenarios(reading(99, renewsIn: 1800)), .limitBeforeRenewal(now.addingTimeInterval(1800)))
+        XCTAssertEqual(scenarios(reading(), out: now.addingTimeInterval(600)), .estimate(projectedUsed: 100, tight: true))
+    }
 }

@@ -229,6 +229,20 @@ enum Screenshotter {
                                                        now: now, calendar: .current))
             })
         case "block", "blocked", "pace":
+            if name == "block" {
+                for id in [ProviderID.claude, .chatgpt] {
+                    var percent = 0.0
+                    let reset = now.addingTimeInterval(86_400)
+                    for step in 0...32 {
+                        if step > 0, step.isMultiple(of: 4) {
+                            percent += [1, 2, 3, 1, 4, 2, 6, 3][step / 4 - 1]
+                        }
+                        let at = now.addingTimeInterval(TimeInterval(step - 32) * 900)
+                        state.sampleLog = state.sampleLog.appending(
+                            UsageSample(at: at, percent: percent, resetsAt: reset), for: id, now: now)
+                    }
+                }
+            }
             let blocked = name == "blocked"
             let noAlternative = name == "pace"
             let fast = now.addingTimeInterval(3 * 3600)

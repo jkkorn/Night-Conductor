@@ -182,6 +182,27 @@ enum Screenshotter {
         ]
         // Edge states, so every look can be checked where real users land.
         switch name {
+        case "paired":
+            let cal = Calendar.current
+            let next = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+            let early = cal.date(bySettingHour: 2, minute: 0, second: 0, of: next)!
+            var first = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",
+                weekly: UsageWindow(utilization: 42, resetsAt: early), readAt: now)
+            first.holidayBonus = .init(multiplier: 2, endsOn: cal.date(byAdding: .day, value: 10, to: next)!)
+            first.freeResets = (1...3).map {
+                FreeReset(id: "model-\($0)", title: "Fable reset", expiresAt: early.addingTimeInterval(75 * 86_400))
+            }
+            var second = ProviderUsage(provider: .chatgpt, source: "Demo", plan: "Pro",
+                weekly: UsageWindow(utilization: 95, resetsAt: now.addingTimeInterval(4 * 86_400)), readAt: now)
+            second.freeResets = [FreeReset(id: "full", title: "Full reset", expiresAt: early.addingTimeInterval(90_000))]
+            state.providers = [first, second]
+            state.usage = UsageSnapshot(fiveHour: nil, sevenDay: first.weekly, plan: "Ultra", fetchedAt: now)
+            state.workSchedule = WorkSchedule(startHour: 9, endHour: 18, weekdays: Set(1...7))
+            state.assessments = [
+                .claude: BurnAssessment(evenPacePercent: 80, runsOutAt: nil, recentRate: 5, usualRate: 2, isBurningHot: true),
+                .chatgpt: BurnAssessment(evenPacePercent: 35, runsOutAt: now.addingTimeInterval(9 * 3600),
+                                         recentRate: 3, usualRate: 4, isBurningHot: false)
+            ]
         case "freshWeek":
             let renewal = now.addingTimeInterval(7 * 86_400)
             var claude = ProviderUsage(provider: .claude, source: "Demo", plan: "Ultra",

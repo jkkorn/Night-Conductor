@@ -223,19 +223,42 @@ enum WorkScheduleSettings {
     static let endHourKey = "workingHoursEndHour"
     static let weekdaysKey = "workingHoursWeekdays"
     static let sourceKey = "workingHoursSource"
+    static let skippedShiftKey = "workingHoursSkippedShiftDay"
     static let defaultStart = 9
     static let defaultEnd = 17
     // Calendar uses Sunday=1 through Saturday=7.
     static let defaultDays = (2...6).reduce(0) { $0 | (1 << $1) }
 
-    static func load(defaults: UserDefaults = .standard) -> WorkSchedule? {
-        guard defaults.object(forKey: enabledKey) == nil || defaults.bool(forKey: enabledKey) else { return nil }
+    static func load(defaults: UserDefaults = .standard, now: Date = Date(),
+                     calendar: Calendar = .current) -> WorkSchedule? {
         let start = defaults.object(forKey: startHourKey) == nil ? defaultStart : defaults.integer(forKey: startHourKey)
         let end = defaults.object(forKey: endHourKey) == nil ? defaultEnd : defaults.integer(forKey: endHourKey)
         let mask = defaults.object(forKey: weekdaysKey) == nil ? defaultDays : defaults.integer(forKey: weekdaysKey)
-        let schedule = WorkSchedule(startHour: start, endHour: end,
+        var schedule = WorkSchedule(startHour: start, endHour: end,
                                     weekdays: Set((1...7).filter { mask & (1 << $0) != 0 }))
+        // Demo renders override the schedule in the argument domain. Never
+        // apply a personal exception or prune it against those sample hours.
+        if defaults.volatileDomain(forName: UserDefaults.argumentDomain)[enabledKey] == nil,
+           let saved = defaults.object(forKey: skippedShiftKey) {
+            schedule.skippedShiftDay = saved as? Date
+            if schedule.pendingSkip(now: now, calendar: calendar) == nil {
+                defaults.removeObject(forKey: skippedShiftKey)
+                schedule.skippedShiftDay = nil
+            }
+        }
+        guard defaults.object(forKey: enabledKey) == nil || defaults.bool(forKey: enabledKey) else { return nil }
         return schedule.isValid ? schedule : nil
+    }
+
+    static func skip(_ day: Date?, defaults: UserDefaults = .standard, now: Date = Date(),
+                     calendar: Calendar = .current) {
+        guard let day else {
+            defaults.removeObject(forKey: skippedShiftKey)
+            return
+        }
+        guard let schedule = load(defaults: defaults, now: now, calendar: calendar),
+              schedule.shiftChoices(now: now, calendar: calendar).contains(day) else { return }
+        defaults.set(day, forKey: skippedShiftKey)
     }
 }
 
@@ -306,12 +329,42 @@ struct WorkingHoursSettings: View {
                     Text("The end time is on the following day.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if valid, let schedule = state.workSchedule {
+                    skipControls(schedule, now: Date())
+                }
             }
         }
         .onChange(of: enabled) { _, _ in state.workingHoursChanged() }
         .onChange(of: startHour) { _, _ in state.workingHoursChanged() }
         .onChange(of: endHour) { _, _ in state.workingHoursChanged() }
         .onChange(of: weekdays) { _, _ in state.workingHoursChanged() }
+    }
+
+    @ViewBuilder
+    private func skipControls(_ schedule: WorkSchedule, now: Date) -> some View {
+        let style = Date.FormatStyle().weekday(.abbreviated).month(.abbreviated).day()
+        let choices = schedule.shiftChoices(now: now, calendar: .current)
+        HStack(spacing: Design.s) {
+            if !state.isScreenshot, let day = schedule.pendingSkip(now: now, calendar: .current) {
+                Text("Skipping \(day.formatted(style)) only.")
+                Button("Undo") { skip(nil) }
+                    .accessibilityLabel("Restore the shift starting \(day.formatted(style))")
+            } else {
+                ForEach(choices, id: \.self) { day in
+                    Button("Skip \(day.formatted(style))") { skip(day) }
+                        .accessibilityLabel("Skip the shift starting \(day.formatted(style)) once")
+                        .help("Leave this shift out of recommendations and reminders. Your usual week stays the same.")
+                }
+            }
+        }
+        .font(.caption)
+        .controlSize(.small)
+    }
+
+    private func skip(_ day: Date?) {
+        guard !state.isScreenshot else { return }
+        WorkScheduleSettings.skip(day)
+        state.workingHoursChanged(markCustom: false)
     }
 
     private var startPicker: some View {

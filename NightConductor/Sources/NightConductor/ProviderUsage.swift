@@ -15,12 +15,12 @@ enum ProviderID: String, Codable, CaseIterable, Sendable {
     }
 
     var allowanceScopeNote: String? {
-        self == .chatgpt ? "ChatGPT: work allowance; ordinary chats excluded." : nil
+        self == .chatgpt ? "ChatGPT and Codex can share this allowance." : nil
     }
 
     var allowanceScopeDetail: String? {
         self == .chatgpt
-            ? "Shared across Codex, Work, Workspace Agents and ChatGPT for Excel. Ordinary ChatGPT conversations are not included."
+            ? "On shared plans, Codex, higher reasoning in ChatGPT, Voice and image generation draw from this allowance. Instant text replies don’t."
             : nil
     }
 
@@ -62,6 +62,10 @@ struct ProviderUsage: Equatable, Identifiable, Sendable {
     /// its expiry when the source reports one. Shown and planned around,
     /// never redeemed for you: spending one is your call.
     var freeResets: [FreeReset] = []
+    /// A provider can return a meter without reporting its reset inventory.
+    var resetInventoryReadAt: Date? = nil
+    /// Claude reports this independently of any weekly or model reset.
+    var holidayBonus: ClaudeUsagePage.HolidayBonus? = nil
     var freeResetsAvailable: Int { freeResets.count }
 
     var id: ProviderID { provider }
@@ -86,6 +90,7 @@ struct ProviderUsage: Equatable, Identifiable, Sendable {
         copy.isResetSinceReading = true
         copy.cannotRefresh = cannotRefresh
         copy.freeResets = available
+        copy.holidayBonus = holidayBonus
         return copy
     }
 

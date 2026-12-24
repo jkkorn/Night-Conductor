@@ -88,10 +88,8 @@ struct FreeResetsCard: View {
     let rows: [PlannerRow]
     var now = Date()
 
-    /// Accounts worth a line: any with resets, and Claude (whose resets
-    /// exist but can't be read, which is worth saying once).
     private var shown: [PlannerRow] {
-        rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+        rows.filter(FreeResetLine.shown)
     }
 
     var body: some View {
@@ -110,6 +108,7 @@ struct FreeResetsCard: View {
 }
 
 struct FreeResetRow: View {
+    @EnvironmentObject private var state: AppState
     let row: PlannerRow
     var now = Date()
 
@@ -129,12 +128,12 @@ struct FreeResetRow: View {
                 Text(note).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(FreeResetLine.text(row, now: now))
+            Text(FreeResetLine.text(row, now: now, isScreenshot: state.isScreenshot))
                 .font(.caption)
                 // A tip reads as a tip; only "act within two days" is warm.
                 .foregroundStyle(row.urgent ? Color.orange : row.wantsAction ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if row.usage.provider == .claude { ClaudeResetActions() }
+            if row.usage.provider == .claude { ClaudeResetActions(bonus: row.usage.holidayBonus) }
         }
         .accessibilityElement(children: .contain)
     }
@@ -142,8 +141,15 @@ struct FreeResetRow: View {
 
 struct ClaudeResetActions: View {
     @EnvironmentObject private var state: AppState
+    let bonus: ClaudeUsagePage.HolidayBonus?
 
     var body: some View {
+        if let bonus, state.isScreenshot || ClaudeUsagePage.isEnabled,
+           let offer = FreeResetLine.holiday(bonus) {
+            Label(offer, systemImage: "sparkles")
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
         HStack(spacing: Design.m) {
             if !state.isScreenshot, ClaudeUsagePage.isEnabled, !ClaudeUsagePage.isTrusted {
                 Button("Allow Accessibility…") {

@@ -94,15 +94,34 @@ extension AppState {
 /// What the free-reset line says for an account: the planner's advice, or
 /// for Claude (whose list Anthropic only shows its own apps) the honest note.
 enum FreeResetLine {
-    static func text(_ row: PlannerRow, now: Date = Date()) -> String {
+    static func shown(_ row: PlannerRow) -> Bool {
+        row.id == .claude || row.id == .chatgpt || !row.usage.freeResets.isEmpty
+    }
+
+    static func holiday(_ bonus: ClaudeUsagePage.HolidayBonus, now: Date = Date(),
+                        calendar: Calendar = .current) -> String? {
+        guard (2...9).contains(bonus.multiplier), bonus.endsOn >= calendar.startOfDay(for: now),
+              bonus.endsOn.timeIntervalSince(now) <= 31 * 86_400 else { return nil }
+        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar,
+                                     timeZone: calendar.timeZone).month(.abbreviated).day()
+        return "\(bonus.multiplier)× holiday usage ends \(bonus.endsOn.formatted(style))."
+    }
+
+    static func text(_ row: PlannerRow, now: Date = Date(), isScreenshot: Bool = false) -> String {
+        if row.usage.freeResets.isEmpty, let readAt = row.usage.resetInventoryReadAt,
+           (0...ClaudeUsagePage.maxInventoryAge).contains(now.timeIntervalSince(readAt)) {
+            return "No free resets reported (\(readAt.formatted(date: .abbreviated, time: .shortened)))."
+        }
+        if row.id == .chatgpt, row.usage.freeResets.isEmpty {
+            return "Reset count unknown. Check Usage & billing in ChatGPT."
+        }
         if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
-            guard ClaudeUsagePage.isEnabled else { return ResetWatch.freeResetNote(provider: .claude, available: 0) }
+            guard !isScreenshot, ClaudeUsagePage.isEnabled else {
+                return ResetWatch.freeResetNote(provider: .claude, available: 0)
+            }
             // Say the one thing that's actually missing.
             if !ClaudeUsagePage.isTrusted {
                 return "Reset count unknown. Allow access, then open Settings → Usage in the Claude app."
-            }
-            if let page = ClaudeUsagePage.stored(now: now), page.inventoryIsFresh, page.resets.isEmpty {
-                return "No free resets on Claude's Usage page at \(page.readAt.formatted(date: .omitted, time: .shortened))."
             }
             return "Bring Claude's Settings → Usage to the front to read your free resets."
         }
@@ -112,7 +131,10 @@ enum FreeResetLine {
         if case .keep(_, let next) = row.advice {
             guard let next else { return "Expiry not reported. Check the provider before using a reset." }
             let countdown = next.timeIntervalSince(now) < 48 * 3600 ? " (\(ResetWatch.countdown(to: next, now: now)))" : ""
-            return "Next expires \(next.formatted(.dateTime.month(.abbreviated).day().hour().minute()))\(countdown)."
+            let available = row.usage.freeResets.filter { $0.expiresAt.map { $0 > now } ?? true }
+            let grouped = available.count > 1 && available.allSatisfy { $0.expiresAt == next }
+            let prefix = grouped ? "All expire" : available.count == 1 ? "Expires" : "Next expires"
+            return "\(prefix) \(next.formatted(.dateTime.month(.abbreviated).day().year().hour().minute()))\(countdown)."
         }
         return ResetPlanner.sentence(row.advice, provider: row.usage.provider, now: now, usage: row.usage)
     }
@@ -134,23 +156,24 @@ struct PopoverFooter: View {
                     showSettings.toggle()
                 }
                 .accessibilityIdentifier("settingsButton")
+                if !showSettings {
+                    ToolbarTextButton(systemName: "chart.bar.fill", label: "Profile") {
+                        shareFailed = !WeeklyRecapExporter.preview(log: state.sampleLog, showProfile: true)
+                    }
+                    .help("Your builder profile from the last 14 complete days")
+                    .accessibilityIdentifier("builderProfileButton")
+                }
                 ToolbarTextButton(systemName: "square.and.arrow.up", label: "Share", isOn: false) {
-                    shareFailed = !WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                    shareFailed = !WeeklyRecapExporter.preview(log: state.sampleLog)
                 }
                 .help("Preview your AI week; nothing is shared automatically")
                 .accessibilityIdentifier("weeklyRecapButton")
-                Spacer()
-                if let tick = state.lastTick {
-                    Text("Checked \(tick.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .controlSize(.small)
             }
             if shareFailed {
-                Text("The weekly preview could not be created. Please try again.")
+                Text("Couldn’t create the preview. Please try again.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -189,12 +212,17 @@ struct LookPicker: View {
 /// stacking under the look and pushing the popover off the screen.
 struct SettingsPage: View {
     @Binding var showSettings: Bool
+    @EnvironmentObject var state: AppState
 
     var body: some View {
         VStack(alignment: .leading, spacing: Design.l) {
             HStack {
                 Text("Settings").font(.headline)
                 Spacer()
+                if let tick = state.lastTick {
+                    Text("Checked \(tick.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Button("Done") { showSettings = false }
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.small)

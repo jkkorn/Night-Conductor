@@ -127,56 +127,71 @@ enum CodexAccountReader {
 
     // MARK: - Parsing
 
-    /// Finds the reply to request 2 among the JSON lines and reads the
-    /// longest window as "this week". Every value is untrusted and bounded.
+    /// Find the reply to request 2 and keep weekly usage separate from
+    /// reset inventory. A full reset can still be visible without a meter.
     static func parse(_ data: Data, now: Date) -> ProviderUsage? {
         guard data.count <= maxOutputBytes else { return nil }
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n") {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   exactInt(object["id"]) == 2,
-                  let result = object["result"] as? [String: Any],
-                  let limits = result["rateLimits"] as? [String: Any]
+                  let result = object["result"] as? [String: Any]
             else { continue }
-            let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
-            guard let weekly = windows.max(by: { minutes($0) < minutes($1) }),
-                  let used = SafeFile.finiteNumber(weekly["usedPercent"])
-            else { return nil }
-            let resets = SafeFile.plausibleReset(
-                (weekly["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }, now: now)
+            let buckets = result["rateLimitsByLimitId"] as? [String: Any]
+            let legacy = result["rateLimits"] as? [String: Any]
+            let limits = buckets?["codex"] as? [String: Any] ?? legacy ?? [:]
+            guard (limits["limitId"] as? String ?? "codex") == "codex" else { return nil }
             let plan = (limits["planType"] as? String).map { String($0.prefix(24)).capitalized }
             let block = result["rateLimitResetCredits"] as? [String: Any]
-            var usage = ProviderUsage(
+            let available = freeResets(block, now: now)
+            let knownCount = (exactInt(block?["availableCount"]) ?? -1) >= 0
+            let confirmedEmpty = (block?["credits"] as? [Any])?.isEmpty == true
+            let inventoryReadAt = knownCount || confirmedEmpty || !available.isEmpty ? now : nil
+            guard let weekly = CodexUsageReader.weeklyWindow(in: limits, durationKey: "windowDurationMins"),
+                  let used = SafeFile.finiteNumber(weekly["usedPercent"]) else {
+                guard !available.isEmpty else { return nil }
+                return ProviderUsage(provider: .chatgpt, source: "ChatGPT account", plan: plan,
+                                     weekly: UsageWindow(utilization: 0, resetsAt: nil), readAt: now,
+                                     isResetSinceReading: true, freeResets: available, resetInventoryReadAt: inventoryReadAt)
+            }
+            let resets = SafeFile.plausibleReset(
+                SafeFile.finiteNumber(weekly["resetsAt"]).map { Date(timeIntervalSince1970: $0) }, now: now)
+            return ProviderUsage(
                 provider: .chatgpt, source: "ChatGPT account", plan: plan,
                 weekly: UsageWindow(utilization: SafeFile.clampPercent(used), resetsAt: resets),
-                windowLength: minutes(weekly) > 0 ? minutes(weekly) * 60 : ProviderUsage.week,
-                readAt: now
+                readAt: now, freeResets: available, resetInventoryReadAt: inventoryReadAt
             )
-            usage.freeResets = freeResets(block, now: now)
-            return usage
         }
         return nil
     }
 
-    /// Each available credit with its own expiry. Older Codex builds send
-    /// only a count; then the resets are listed without an expiry.
+    /// A count may include grants beyond the detail rows. Only a recognized
+    /// title identifies a weekly reset. A count or generic Codex reset type
+    /// alone says nothing about the windows covered.
     static func freeResets(_ block: [String: Any]?, now: Date) -> [FreeReset] {
         guard let block else { return [] }
-        if let credits = block["credits"] as? [[String: Any]], !credits.isEmpty {
-            return credits.prefix(50).enumerated().compactMap { index, c in
-                guard (c["status"] as? String ?? "available") == "available" else { return nil }
-                let expires = (c["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
-                // Already expired: not a reset you have.
-                if let expires, expires <= now { return nil }
-                // Ignore absurd dates rather than plan around them.
-                let plausible = expires.flatMap { $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
-                let id = String((c["id"] as? String ?? fallbackResetID(index: index, expiresAt: plausible)).prefix(80))
-                let title = String((c["title"] as? String ?? "Full reset").prefix(40))
-                return FreeReset(id: id, title: title, expiresAt: plausible)
+        let count = exactInt(block["availableCount"]).map { min(max($0, 0), 50) }
+        let credits = block["credits"] as? [Any] ?? []
+        var available: [FreeReset] = []
+        for (index, raw) in credits.enumerated() {
+            // Redeemed history may precede the only available grant.
+            if available.count >= (count ?? 50) { break }
+            guard let c = raw as? [String: Any], c["status"] as? String == "available" else { continue }
+            let expires = SafeFile.finiteNumber(c["expiresAt"]).map { Date(timeIntervalSince1970: $0) }
+            if let expires, expires <= now { continue }
+            let plausible = expires.flatMap { $0 < now.addingTimeInterval(400 * 86_400) ? $0 : nil }
+            let id = String((c["id"] as? String ?? fallbackResetID(index: index, expiresAt: plausible)).prefix(80))
+            let title = String((c["title"] as? String ?? "Reset").prefix(40))
+            available.append(FreeReset(id: id, title: title, expiresAt: plausible))
+        }
+        // Only fill missing rows. Never resurrect an explicitly expired or
+        // redeemed grant as an undated credit.
+        if let count, count > credits.count {
+            for index in credits.count..<count {
+                available.append(FreeReset(id: "codex-\(index)", title: "Reset", expiresAt: nil))
             }
         }
-        let count = min(max(exactInt(block["availableCount"]) ?? 0, 0), 50)
-        return (0..<count).map { FreeReset(id: "codex-\($0)", title: "Full reset", expiresAt: nil) }
+        return available
     }
 
     /// A stable id even when the server omits one, so a reminder keyed on it
@@ -185,11 +200,6 @@ enum CodexAccountReader {
     static func fallbackResetID(index: Int, expiresAt plausible: Date?) -> String {
         let seconds = plausible.flatMap { Int(exactly: $0.timeIntervalSince1970.rounded(.down)) } ?? 0
         return "codex-\(index)-\(seconds)"
-    }
-
-    private static func minutes(_ window: [String: Any]) -> Double {
-        let raw = (window["windowDurationMins"] as? NSNumber)?.doubleValue ?? 0
-        return raw.isFinite ? min(max(raw, 0), 31 * 24 * 60) : 0
     }
 }
 

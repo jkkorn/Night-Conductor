@@ -105,6 +105,113 @@ final class WorkPlannerTests: XCTestCase {
                                                now: date(10, 19, calendar: local), calendar: local))
     }
 
+    func testShortTaskAndFullResetHaveDifferentWorkingDeadlines() throws {
+        let local = calendar("America/Argentina/Buenos_Aires")
+        let schedule = WorkSchedule(startHour: 8, endHour: 20, weekdays: Set(2...6))
+        let now = date(24, 1, minute: 10, calendar: local)
+        let renewal = date(25, 2, calendar: local)
+        let expires = date(26, 3, minute: 50, calendar: local)
+        let claude = usage(.claude, 51, readAt: now, renewal: renewal)
+        var chat = usage(.chatgpt, 94, readAt: now, renewal: date(28, 14, minute: 15, calendar: local))
+        chat.freeResets = [.init(id: "one", title: "Full reset", expiresAt: expires)]
+        let hot = BurnAssessment(evenPacePercent: 80, runsOutAt: nil, recentRate: 6, usualRate: 2, isBurningHot: true)
+        let style = Date.FormatStyle(locale: local.locale!, calendar: local, timeZone: local.timeZone)
+            .weekday(.abbreviated).hour().minute()
+        for isHot in [false, true] {
+            let result = try XCTUnwrap(WorkPlanner.recommendation(
+                usages: [claude, chat], assessments: isHot ? [.claude: hot] : [:],
+                schedule: schedule, now: now, calendar: local))
+            XCTAssertEqual(result.kind, isHot ? .shortBlock : .shiftWork)
+            XCTAssertEqual(result.provider, .claude)
+            XCTAssertEqual(result.protectedProvider, .chatgpt)
+            XCTAssertEqual(result.exactRenewal, renewal)
+            XCTAssertEqual(result.practicalDeadline, date(24, 20, calendar: local))
+            XCTAssertTrue(result.detail.contains(date(24, 20, calendar: local).formatted(style)), result.detail)
+            XCTAssertTrue(result.detail.contains(date(25, 20, calendar: local).formatted(style)), result.detail)
+            XCTAssertTrue(result.detail.contains(expires.formatted(style)), result.detail)
+            XCTAssertTrue(result.detail.contains("ChatGPT’s full reset"), result.detail)
+            XCTAssertTrue(result.detail.contains("94% used"), result.detail)
+            XCTAssertTrue(result.detail.contains("may move the next renewal"), result.detail)
+            XCTAssertEqual(result.detail.contains("Recheck in 30 min"), isHot)
+        }
+    }
+
+    func testHotCandidateNeedsRoomForABusyHourOrShowConfirmedResetInstead() throws {
+        let local = calendar()
+        let now = date(24, 17, calendar: local)
+        let renewal = date(25, 2, calendar: local)
+        let claude = usage(.claude, 51, readAt: now, renewal: renewal)
+        var chat = usage(.chatgpt, 94, readAt: now, renewal: date(28, 14, calendar: local))
+        chat.freeResets = [.init(id: "one", title: "Full reset", expiresAt: date(26, 3, calendar: local))]
+        func plan(_ account: ProviderUsage, rate: Double = 6, usual: Double? = 2,
+                  out: Date? = nil, log: UsageSampleLog? = nil) -> WorkRecommendation? {
+            let hot = BurnAssessment(evenPacePercent: 80, runsOutAt: out,
+                                     recentRate: rate, usualRate: usual, isBurningHot: true)
+            return WorkPlanner.recommendation(usages: [chat, account], assessments: [.claude: hot],
+                                              schedule: workweek, now: now, calendar: local, sampleLog: log)
+        }
+        XCTAssertEqual(plan(claude)?.kind, .shortBlock)
+        XCTAssertEqual(plan(claude, rate: 22)?.kind, .useReset)
+        XCTAssertEqual(plan(claude, usual: nil)?.kind, .useReset)
+        XCTAssertEqual(plan(claude, out: date(24, 19, calendar: local))?.kind, .useReset)
+        XCTAssertEqual(plan(usage(.claude, 56, readAt: now, renewal: renewal))?.kind, .useReset)
+        XCTAssertEqual(plan(usage(.claude, 51, readAt: now, renewal: date(27, 2, calendar: local)))?.kind, .useReset)
+        XCTAssertEqual(plan(usage(.claude, 51, readAt: now.addingTimeInterval(-3601), renewal: renewal))?.kind, .useReset)
+
+        // The last hour looks safe, but two past blocks reached 25 points.
+        var log = UsageSampleLog()
+        var used = 0.0
+        for index in 0...32 {
+            if index > 0, index.isMultiple(of: 4) { used += index <= 8 ? 25 : 2 }
+            let at = now.addingTimeInterval(TimeInterval(index - 32) * 900)
+            log = log.appending(.init(at: at, percent: used, resetsAt: renewal), for: .claude, now: now)
+        }
+        XCTAssertEqual(plan(claude, log: log)?.kind, .useReset)
+        let hot = BurnAssessment(evenPacePercent: 80, runsOutAt: nil, recentRate: 6, usualRate: 2, isBurningHot: true)
+        let settings = AlertSettings(burnHot: false, runOut: false, switchWork: true)
+        let alert = UsageAlerts.switchOpportunity(usages: [chat, claude], assessments: [.claude: hot],
+                                                  schedule: workweek, settings: settings, now: now, calendar: local)
+        XCTAssertNil(alert, "A short option in the open popover must not trigger a switch alert")
+        let calm = usage(.grok, 30, readAt: now, renewal: date(28, 1, calendar: local))
+        let backup = WorkPlanner.recommendation(usages: [chat, claude, calm], assessments: [.claude: hot],
+                                                schedule: workweek, now: now, calendar: local)
+        XCTAssertEqual(backup?.provider, .grok)
+    }
+
+    func testReviewWinsOnLastShiftAndSwitchAdviceNeverInventsAGrant() throws {
+        let local = calendar()
+        let now = date(24, 16, calendar: local)
+        let claude = usage(.claude, 35, readAt: now, renewal: date(25, 2, calendar: local))
+        let expires = date(26, 3, calendar: local)
+        let unconfirmedOrDistant: [(String, Date?)] = [
+            ("Fable reset", expires), ("Other", expires), ("Full reset", date(28, 19, calendar: local)),
+            ("Full reset", now), ("Full reset", nil)
+        ]
+        for (title, expiry) in unconfirmedOrDistant {
+            var chat = usage(.chatgpt, 94, readAt: now, renewal: date(29, 15, calendar: local))
+            chat.freeResets = [.init(id: "one", title: title, expiresAt: expiry)]
+            let result = try XCTUnwrap(WorkPlanner.recommendation(
+                usages: [chat, claude], assessments: [:], schedule: workweek, now: now, calendar: local))
+            XCTAssertEqual(result.kind, .shiftWork)
+            XCTAssertFalse(result.detail.contains("reset"), result.detail)
+        }
+        for hour in [15, 22] {
+            let friday = date(25, hour, calendar: local)
+            var chat = usage(.chatgpt, 94, readAt: friday, renewal: date(28, 15, calendar: local))
+            chat.freeResets = [.init(id: "one", title: "Full reset", expiresAt: expires)]
+            let other = usage(.claude, 15, readAt: friday, renewal: date(30, 2, calendar: local))
+            let result = try XCTUnwrap(WorkPlanner.recommendation(
+                usages: [chat, other], assessments: [:], schedule: workweek, now: friday, calendar: local))
+            XCTAssertEqual(result.kind, .useReset)
+            XCTAssertEqual(result.provider, .chatgpt)
+            XCTAssertEqual(result.practicalDeadline, hour < 18 ? date(25, 18, calendar: local) : nil)
+            XCTAssertEqual(result.exactDeadline, expires)
+            XCTAssertTrue(result.detail.contains("Claude has room"), result.detail)
+            XCTAssertTrue(result.detail.contains("may move the next renewal"), result.detail)
+            XCTAssertFalse(result.headline.contains("Fri") && hour == 22, result.headline)
+        }
+    }
+
     func testWorkingLateCanUseAnImminentRenewalAfterScheduledWorkEnds() throws {
         let local = calendar()
         let now = date(11, 1, calendar: local)

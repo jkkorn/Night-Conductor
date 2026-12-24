@@ -42,9 +42,10 @@ changed, so the app did too.
 
 If Claude hits its limit on Tuesday, a ChatGPT allowance that renews Thursday
 can help you keep working today. Night Conductor checks for usable alternatives
-even when renewal is days away. It avoids recommending an account that is
-burning fast or projected to run out. When a switch would not help, you may
-see a suggested meter reading to stay under by the end of a workday.
+even when renewal is days away. If the only alternative is rising fast but a
+busy hour would still leave ample room, the app can suggest a short task and
+a check in 30 minutes. That suggestion never triggers a switch alert. When a
+switch would not help, you may see a target for the end of the workday.
 
 Open **Plan a work block** to compare 30 minutes, one hour, two hours or four
 hours. **Typical** uses the median observed change from the latest 8 to 16
@@ -59,8 +60,10 @@ another’s.
 
 **Working hours** start at 09:00 to 17:00 on weekdays if you have no saved
 preference. Adjust them or turn them off in Settings. A Friday 02:00 renewal
-can make Thursday evening the last practical time to act. Overnight shifts
-and daylight-saving changes are supported. No computer activity is monitored.
+can make Thursday evening the last practical time to act. Taking Friday off?
+Skip that shift once in Settings. Reminders move to the previous working
+shift and your normal schedule stays intact. You can undo the skip.
+Overnight shifts and daylight-saving changes are supported.
 
 Switch suggestions, block estimates and spending advice need readings from
 the past hour. Older readings can still appear for reference. Missing readings
@@ -70,9 +73,10 @@ one account is tight and another has room.
 
 ## What to do with a free reset
 
-A weekly reset can restore the allowance you’ve already used. A model-specific
-reset only applies to that model. The app keeps the two separate and never
-redeems a reset.
+A weekly reset can restore the allowance you’ve already used. A
+[Fable reset](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset)
+restores only the Fable portion of Claude’s weekly usage. The app keeps the
+two separate and never redeems a reset.
 
 - **Keep it** if you have at least an hour of scheduled work to use it after
   your week renews. Without working hours the planner looks for a full day.
@@ -87,7 +91,9 @@ in the final 24 hours when working hours are off.
 Where the resets come from:
 
 - **ChatGPT.** Read from your account through the official Codex app
-  (`codex app-server`), each with its own expiry date.
+  (`codex app-server`), each with its own expiry date. Using a
+  [banked reset](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)
+  can move your next renewal. Check the new date before planning another run.
 - **Claude.** Optionally read the visible Usage page in the Claude desktop
   app using macOS Accessibility. Enable **Read from the Claude app**, grant
   Accessibility, then bring Claude → Settings → Usage to the front. No
@@ -95,7 +101,8 @@ Where the resets come from:
   inventories expire after 24 hours. A new weekly window or a drop in usage
   can invalidate the count sooner. Unknown is different from zero. Without
   the opt-in, the app links to your [usage page](https://claude.ai/settings/usage).
-  It never impersonates Claude Code to request the free-reset inventory.
+  When the page explicitly shows a holiday multiplier and end date, the app
+  displays them alongside the reported meter without scaling it again.
 - **Grok.** Grok doesn't report free resets.
 
 ## Four looks
@@ -184,7 +191,17 @@ Launch at login is on by default. Turn it off in Settings if you prefer.
   at least three comparable active days, busy hours are compared with the
   same time on earlier weekdays or weekends.
 
-## Share your week
+## Your builder profile and weekly Story
+
+**Profile** shows 14 complete local days. See which tools were active on
+the same day, which hours most often showed increases and your longest streak.
+A pattern needs at least four active days. Background agents can count too.
+The private pane shows the biggest increases and what happened after a meter
+hit 100%. Those details never appear on the exported profile.
+
+<p align="center">
+  <img src="docs/builder-profile.png" width="270" alt="Demo builder profile with a 24-hour chart and fourteen days of activity for each tool">
+</p>
 
 **Share** opens a preview of your **My AI week** Story, sized for Instagram
 (1080 × 1920). Choose **Copy image** or **Save image** when you're happy with
@@ -215,7 +232,8 @@ There's also a small [Raycast](https://raycast.com) extension in
 - No admin password or keeping your Mac awake.
 - The optional Accessibility reader examines only the focused, visible Claude
   window while Claude is in front. It retains only usage-shaped lines long
-  enough to parse percentages, renewal/reset dates and reset names. Those
+  enough to parse percentages, renewal and reset dates, reset names and any
+  visible holiday multiplier and end date. Those
   parsed values and the reading time stay on this Mac. Turning the reader
   off discards its saved reading, including any read already in flight.
 - Clear history removes usage samples and remembered Claude page data.
@@ -223,7 +241,7 @@ There's also a small [Raycast](https://raycast.com) extension in
   stop collecting page data. The app does not collect browsing history or
   screen recordings.
 - Usage samples stay on your Mac for up to 21 days, capped at 8,000 samples
-  per provider. The same local history powers forecasts and weekly recaps.
+  per provider. The same local history powers forecasts, profiles and weekly recaps.
 - Your Claude OAuth token is read from the Keychain per request. It's never
   stored or logged.
 - ChatGPT is read by asking the official Codex program, which uses its own

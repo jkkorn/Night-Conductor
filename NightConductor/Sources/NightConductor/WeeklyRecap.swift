@@ -133,7 +133,7 @@ struct WeeklyRecap: Equatable, Sendable {
         return (0.8...1.25).contains(currentCoverage / previousCoverage)
     }
 
-    private static func orderedSamples(_ raw: [UsageSample], from start: Date, through now: Date) -> [UsageSample] {
+    static func orderedSamples(_ raw: [UsageSample], from start: Date, through now: Date) -> [UsageSample] {
         let valid = raw.filter {
             $0.at.timeIntervalSinceReferenceDate.isFinite && $0.at >= start && $0.at <= now
         }
@@ -148,9 +148,8 @@ struct WeeklyRecap: Equatable, Sendable {
         }.sorted { $0.at < $1.at }
     }
 
-    private static func observe(_ samples: [UsageSample], during period: DateInterval,
-                                calendar: Calendar) -> Observation {
-        var result = Observation()
+    static func observations(_ samples: [UsageSample], during period: DateInterval,
+                             visit: (UsageSample, UsageSample, TimeInterval) -> Void) {
         for (before, after) in zip(samples, samples.dropFirst()) {
             let gap = after.at.timeIntervalSince(before.at)
             guard before.at >= period.start, after.at <= period.end,
@@ -163,6 +162,14 @@ struct WeeklyRecap: Equatable, Sendable {
                   abs(beforeReset.timeIntervalSince(afterReset)) <= 60,
                   before.at < beforeReset, after.at < min(beforeReset, afterReset),
                   after.percent >= before.percent else { continue }
+            visit(before, after, gap)
+        }
+    }
+
+    private static func observe(_ samples: [UsageSample], during period: DateInterval,
+                                calendar: Calendar) -> Observation {
+        var result = Observation()
+        observations(samples, during: period) { before, after, gap in
             let delta = after.percent - before.percent
             result.points += delta
             result.coveredSeconds += gap

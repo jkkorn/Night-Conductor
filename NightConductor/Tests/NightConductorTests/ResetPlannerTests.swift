@@ -268,6 +268,14 @@ final class PlannerReviewFixTests: XCTestCase {
         return u
     }
 
+    func testCountAloneCannotTriggerWeeklyRedemptionAdvice() {
+        let credits = CodexAccountReader.freeResets(["availableCount": 1, "credits": NSNull()], now: now)
+        XCTAssertEqual(credits.count, 1)
+        XCTAssertFalse(credits.contains(where: \.isWholeWeek))
+        let u = usage(100, resetsIn: 4 * day, resets: credits)
+        XCTAssertEqual(ResetPlanner.advice(for: u, runsOutAt: nil, now: now), .keep(count: 1, nextExpiry: nil))
+    }
+
     // #1: a credit with no id gets the same id on every read.
     func testFallbackIdIsStableAcrossReads() {
         let block: [String: Any] = ["credits": [["status": "available", "expiresAt": NSNumber(value: 1_800_500_000)]]]

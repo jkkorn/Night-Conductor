@@ -16,7 +16,7 @@ struct AgendaLook: View {
 
     var body: some View {
         let rows = state.plannerRows
-        let events = state.plannerEvents.filter { $0.date.timeIntervalSinceNow < 60 * 86_400 }.prefix(9)
+        let events = Self.displayEvents(state.plannerEvents, usages: rows.map(\.usage)).prefix(9)
         VStack(alignment: .leading, spacing: Design.m) {
             Text("night conductor").font(mono).foregroundStyle(Self.lime)
             WorkPlanningPanel(style: .agenda)
@@ -49,10 +49,10 @@ struct AgendaLook: View {
             if rows.contains(where: { $0.usage.isResetSinceReading }) {
                 Text("? = no reading since renewal").font(mono).foregroundStyle(Self.dim)
             }
-            ForEach(rows.filter { !$0.usage.freeResets.isEmpty }) { row in
+            ForEach(rows.filter(FreeResetLine.shown)) { row in
                 let inventory = ResetInventorySummary(resets: row.usage.freeResets)
-                if inventory.count > 0 {
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if inventory.count > 0 {
                         Text("\(row.usage.provider.displayName) · \(inventory.label)").font(mono)
                             .foregroundStyle(Self.paper)
                             .accessibilityLabel("\(row.usage.provider.displayName): \(inventory.accessibilityLabel)")
@@ -60,8 +60,14 @@ struct AgendaLook: View {
                             Text(note).font(mono).foregroundStyle(Self.dim)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                    } else {
+                        Text("\(row.usage.provider.displayName) · \(FreeResetLine.text(row, isScreenshot: state.isScreenshot))")
+                            .font(mono).foregroundStyle(Self.paper.opacity(0.8))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .accessibilityElement(children: .combine)
+                    if row.id == .claude {
+                        ClaudeResetActions(bonus: row.usage.holidayBonus)
+                    }
                 }
             }
             if state.claudeReadingIsStale {
@@ -94,9 +100,6 @@ struct AgendaLook: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if rows.contains(where: { $0.usage.provider == .claude }) {
-                ClaudeResetActions()
-            }
             Rectangle().fill(Self.paper.opacity(0.12)).frame(height: 1)
             PopoverFooter(showSettings: $showSettings)
         }
@@ -104,6 +107,34 @@ struct AgendaLook: View {
         .padding(Design.l)
         .frame(width: 340)
         .background(Self.ink)
+    }
+
+    /// Keep all grant IDs distinct for reminders. Only the display groups
+    /// grants sharing an account, scope and exact expiry, before truncating.
+    nonisolated static func displayEvents(_ events: [PlannerEvent], usages: [ProviderUsage]) -> [PlannerEvent] {
+        struct Expiry: Hashable {
+            let provider: ProviderID
+            let date: Date
+            let text: String
+            init(_ e: PlannerEvent) {
+                provider = e.provider
+                date = e.date
+                text = e.text
+            }
+        }
+        let groups = Dictionary(grouping: events.filter { $0.kind == .resetExpires }, by: Expiry.init)
+        var seen = Set<Expiry>()
+        return events.compactMap { e in
+            guard e.kind == .resetExpires else { return e }
+            let key = Expiry(e)
+            guard let group = groups[key], group.count > 1,
+                  let grant = usages.first(where: { $0.provider == e.provider })?.freeResets.first(where: { $0.id == e.resetID })
+            else { return e }
+            guard seen.insert(key).inserted else { return nil }
+            let description = ResetInventorySummary.expiryLabel(for: grant, count: group.count)
+            return PlannerEvent(date: e.date, provider: e.provider, kind: e.kind,
+                                text: "\(e.provider.displayName) · \(description)", resetID: e.resetID)
+        }
     }
 
     private var nowLine: some View {
@@ -121,7 +152,8 @@ struct AgendaLook: View {
         if date.timeIntervalSinceNow < 6.5 * 86_400 {
             return date.formatted(.dateTime.weekday(.abbreviated).hour().minute()).uppercased()
         }
-        return date.formatted(.dateTime.month(.abbreviated).day()).uppercased()
+        let day = date.formatted(.dateTime.month(.abbreviated).day().year()).uppercased()
+        return day + "\n" + date.formatted(date: .omitted, time: .shortened)
     }
 
     private func line(_ e: PlannerEvent) -> String {

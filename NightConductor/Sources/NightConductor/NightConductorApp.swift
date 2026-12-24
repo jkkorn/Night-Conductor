@@ -19,7 +19,8 @@ enum Main {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
                 app.finishLaunching()
-                guard WeeklyRecapExporter.preview(recap: WeeklyRecapDemo.make(variant: "comparison"), isDemo: true)
+                guard WeeklyRecapExporter.preview(recap: WeeklyRecapDemo.make(variant: "comparison"),
+                                                  profile: WeeklyRecapDemo.profile(), showProfile: args.contains("--profile"), isDemo: true)
                 else { exit(1) }
                 app.run()
             }
@@ -32,6 +33,11 @@ enum Main {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.accessory)
                 app.finishLaunching()
+                if variant == "profile" || variant == "profile-empty" {
+                    guard let data = WeeklyRecapExporter.pngData(profile: WeeklyRecapDemo.profile(empty: variant == "profile-empty"), isDemo: true),
+                          (try? data.write(to: URL(fileURLWithPath: args[flagIndex + 1]), options: .atomic)) != nil else { exit(1) }
+                    return
+                }
                 let success = WeeklyRecapExporter.render(recap: WeeklyRecapDemo.make(variant: variant),
                                                         to: URL(fileURLWithPath: args[flagIndex + 1]), isDemo: true)
                 if !success {

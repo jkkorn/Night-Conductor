@@ -29,6 +29,7 @@ final class AppState: ObservableObject {
     var budgetsRefreshInProgress = false
     var pageReadInProgress = false
     var historyGeneration = 0
+    var pendingLapseReminders: [String: UUID] = [:]
     var historyClearedAt: Date?
     lazy var sampleLog: UsageSampleLog = isScreenshot ? UsageSampleLog() : UsageSampleLog.load()
 
@@ -196,11 +197,11 @@ final class AppState: ObservableObject {
 
     var workRecommendation: WorkRecommendation? {
         WorkPlanner.recommendation(usages: providers, assessments: assessments,
-                                   schedule: workSchedule, now: Date(), calendar: .current)
+                                   schedule: workSchedule, now: Date(), calendar: .current, sampleLog: sampleLog)
     }
 
-    func workingHoursChanged() {
-        UserDefaults.standard.set("custom", forKey: WorkScheduleSettings.sourceKey)
+    func workingHoursChanged(markCustom: Bool = true) {
+        if markCustom { UserDefaults.standard.set("custom", forKey: WorkScheduleSettings.sourceKey) }
         workSchedule = WorkScheduleSettings.load()
         let now = Date()
         let threshold = AlertSettings.fromDefaults().sensitivity.threshold

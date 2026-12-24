@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class WeeklyRecapRenderingTests: XCTestCase {
+    func testProfileArtworkWithAndWithoutObservationsFitsTheSameStoryMargins() throws {
+        _ = NSApplication.shared
+        for empty in [true, false] {
+            let profile = WeeklyRecapDemo.profile(empty: empty)
+            XCTAssertEqual(profile.isLearning, empty)
+            let data = try XCTUnwrap(WeeklyRecapExporter.pngData(profile: profile, isDemo: true))
+            let image = try XCTUnwrap(NSBitmapImageRep(data: data)?.cgImage)
+            XCTAssertEqual(image.width, 1080)
+            XCTAssertEqual(image.height, 1920)
+            XCTAssertFalse(try hasBrightContentInOuterMargin(image))
+        }
+    }
+
     /// A fixed output size alone missed a real failure: an oversized
     /// decorative circle widened the layout and cropped both text edges.
     func testStoryRendersAtStorySizeWithoutCroppingIntoTheSafeMargin() throws {

@@ -79,11 +79,10 @@ enum CodexUsageReader {
         guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let payload = object["payload"] as? [String: Any],
               (payload["type"] as? String) == "token_count",
-              let limits = payload["rate_limits"] as? [String: Any]
+              let limits = payload["rate_limits"] as? [String: Any],
+              (limits["limit_id"] as? String ?? "codex") == "codex"
         else { return nil }
-        // Pick the longest window as "weekly" (today that's the only one).
-        let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
-        guard let weekly = windows.max(by: { minutes($0) < minutes($1) }),
+        guard let weekly = weeklyWindow(in: limits, durationKey: "window_minutes"),
               let used = SafeFile.finiteNumber(weekly["used_percent"]),
               let readAt = SafeFile.validatedReadAt((object["timestamp"] as? String).flatMap(ISO.parse), now: now)
         else { return nil }
@@ -96,14 +95,24 @@ enum CodexUsageReader {
         return ProviderUsage(
             provider: .chatgpt, source: "Codex", plan: plan,
             weekly: UsageWindow(utilization: SafeFile.clampPercent(used), resetsAt: resets),
-            windowLength: minutes(weekly) > 0 ? minutes(weekly) * 60 : ProviderUsage.week,
             readAt: readAt
         )
     }
 
-    /// Window length in minutes, bounded to 1 minute to 31 days.
-    private static func minutes(_ window: [String: Any]) -> Double {
-        let raw = (window["window_minutes"] as? NSNumber)?.doubleValue ?? 0
-        return raw.isFinite ? min(max(raw, 0), 31 * 24 * 60) : 0
+    /// Both wire formats have primary and secondary windows. A five-hour
+    /// limit can be the only one reported, or a longer period can follow
+    /// the week. Neither is evidence of weekly utilization.
+    static func weeklyWindow(in limits: [String: Any], durationKey: String) -> [String: Any]? {
+        let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
+        if let weekly = windows.first(where: {
+            SafeFile.finiteNumber($0[durationKey]) == ProviderUsage.week / 60
+        }) { return weekly }
+        // Preserve legacy single readings with no usable duration. Don't
+        // guess between multiple windows or relabel an explicit short one.
+        guard windows.count == 1, let only = windows.first else { return nil }
+        if let minutes = SafeFile.finiteNumber(only[durationKey]), minutes > 0, minutes <= 31 * 24 * 60 {
+            return nil
+        }
+        return only
     }
 }

@@ -223,6 +223,71 @@ final class ClaudeUsagePageWeekTests: XCTestCase {
     private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = tz; return c }
     private var now: Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 10))! } // Friday
 
+    func testHolidayOfferIsSeparateFromWeeklyMeterAndGroupedModelGrants() throws {
+        let read = cal.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 1))!
+        let visible = ["Your usage", "Ultra", "36% of your weekly limit used.", "This week", "2x",
+                       "Resets Friday 2:00 AM", "Now: day 6 of 7", "36%", "Usage we’re covering for you",
+                       "Holiday usage", "Ends Jan\u{a0}3", "2x as far", "Limit resets", "3 available",
+                       "Fable reset · 3", "Fable reset · 3", "All expire Mar 17, 2027, 6:30 AM GMT-3",
+                       "Refills your Fable allowance and gives back what Fable used on your weekly limit.",
+                       "Reset for free"]
+        let retained = visible.compactMap(ClaudeUsagePage.usageShaped)
+        let page = try XCTUnwrap(ClaudeUsagePage.parse(retained, now: read, calendar: cal))
+        XCTAssertEqual(page.weeklyUsed, 36)
+        XCTAssertEqual(page.renews, cal.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 2)))
+        XCTAssertEqual(page.holidayBonus?.multiplier, 2)
+        XCTAssertEqual(page.holidayBonus?.endsOn, cal.date(from: DateComponents(year: 2027, month: 1, day: 3)))
+        XCTAssertEqual(page.availableCount, 3)
+        XCTAssertEqual(page.freeResets.count, 3)
+        XCTAssertTrue(page.freeResets.allSatisfy { $0.title == "Fable reset" && !$0.isWholeWeek })
+        XCTAssertEqual(Set(page.freeResets.compactMap(\.expiresAt)),
+                       [cal.date(from: DateComponents(year: 2027, month: 3, day: 17, hour: 6, minute: 30))!])
+        XCTAssertFalse(retained.contains { $0.hasPrefix("Refills your Fable") })
+        XCTAssertFalse(retained.contains("Reset for free"))
+
+        let suite = "ClaudeUsagePageWeekTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ClaudeUsagePage.store(page, readAt: read, defaults: defaults)
+        let cached = try XCTUnwrap(ClaudeUsagePage.stored(now: read, defaults: defaults, calendar: cal))
+        XCTAssertEqual(cached.holidayBonus, page.holidayBonus)
+        XCTAssertEqual(cached.weeklyUsed, 36)
+        XCTAssertEqual(cached.resets.count, 3)
+        XCTAssertNil(ClaudeUsagePage.stored(now: read.addingTimeInterval(86_401),
+                                           defaults: defaults, calendar: cal)?.holidayBonus)
+        let lastDay = cal.date(from: DateComponents(year: 2027, month: 1, day: 3, hour: 21))!
+        ClaudeUsagePage.store(page, readAt: lastDay, defaults: defaults)
+        XCTAssertNil(ClaudeUsagePage.stored(now: lastDay.addingTimeInterval(4 * 3600),
+                                           defaults: defaults, calendar: cal)?.holidayBonus)
+        ClaudeUsagePage.forget(defaults: defaults)
+        XCTAssertNil(ClaudeUsagePage.stored(now: lastDay, defaults: defaults, calendar: cal))
+    }
+
+    func testHolidayBadgeIsInsufficientAndExtraTextIsNeverKept() throws {
+        let lines = ["Your usage", "44% of your weekly limit used.", "This week 2x", "Resets Friday 2:00 AM"]
+        for extra in [["Holiday usage", "Ends Jan 3"], ["Ends Jan 3", "2x as far"],
+                      ["Holiday usage", "2x as far", "Ends Dec 3"], ["Holiday usage", "Ends Dec 32", "2x as far"],
+                      ["Holiday usage", "Ends Jan 3", "Ends Jan 4", "2x as far"],
+                      ["Holiday usage", "Ends Jan 3", "2x as far", "3x as far"],
+                      ["Holiday usage", "Ends Jan 3", "Fable", "2x as far", "79%"]] {
+            let kept = (lines + extra).compactMap(ClaudeUsagePage.usageShaped)
+            let page = try XCTUnwrap(ClaudeUsagePage.parse(kept, now: now, calendar: cal))
+            XCTAssertEqual(page.weeklyUsed, 44)
+            XCTAssertNil(page.holidayBonus)
+            XCTAssertFalse(page.inventoryKnown)
+        }
+        for text in ["A message about Holiday usage", "Ends Jan 3 private", "2x as far as before",
+                     "48% of your weekly limit used. extra content", "This week 2x private"] {
+            XCTAssertNil(ClaudeUsagePage.usageShaped(text))
+        }
+        XCTAssertNil(ClaudeUsagePage.parse(["Your usage", "This week", "Holiday usage", "38%"],
+                                           now: now, calendar: cal))
+        XCTAssertNil(ClaudeUsagePage.parse(["Your usage", "44% of your weekly limit used.", "This week", "65%"],
+                                           now: now, calendar: cal))
+        XCTAssertNil(ClaudeUsagePage.parse(["Your usage", "44% of your weekly limit used.", "This week",
+                                           "Resets Dec 3, 2:00 AM"], now: now, calendar: cal))
+    }
+
     func testReadsThisWeeksPercentAndRenewal() throws {
         let lines = ["Your usage", "This week", "Resets Friday 2:00 AM", "This week", "10% used",
                      "Limit resets", "1 available", "Weekly reset", "Expires Dec 10, 7:00 PM GMT-3"]

@@ -70,7 +70,7 @@ struct LedgerLook: View {
             }
             AllowanceScopeNote(providers: state.providers)
                 .foregroundStyle(.secondary).padding(.top, Design.s)
-            if !rows.isEmpty { freeResets(rows) }
+            if rows.contains(where: FreeResetLine.shown) { freeResets(rows) }
 
             Divider().padding(.vertical, Design.m)
             PopoverFooter(showSettings: $showSettings)
@@ -97,7 +97,7 @@ struct LedgerLook: View {
             Text("Free resets").font(.caption).bold().foregroundStyle(.secondary)
                 .padding(.top, Design.l).padding(.bottom, Design.s)
             VStack(alignment: .leading, spacing: Design.m) {
-                ForEach(rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }) { row in
+                ForEach(rows.filter(FreeResetLine.shown)) { row in
                     let inventory = ResetInventorySummary(resets: row.usage.freeResets)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(inventory.count > 0
@@ -111,12 +111,12 @@ struct LedgerLook: View {
                             Text(note).font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(FreeResetLine.text(row))
+                        Text(FreeResetLine.text(row, isScreenshot: state.isScreenshot))
                             .font(.caption)
                             .foregroundStyle(row.urgent ? Self.amberText : row.wantsAction ? Color.primary : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if row.usage.provider == .claude {
-                            ClaudeResetActions()
+                            ClaudeResetActions(bonus: row.usage.holidayBonus)
                         }
                     }
                 }

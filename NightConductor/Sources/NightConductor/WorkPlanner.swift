@@ -6,6 +6,8 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     let startHour: Int
     let endHour: Int
     let weekdays: Set<Int>
+    /// One local start date. An overnight shift belongs to the day it starts.
+    var skippedShiftDay: Date? = nil
 
     var isValid: Bool {
         (0...23).contains(startHour) && (0...24).contains(endHour) && startHour != endHour
@@ -17,7 +19,8 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     func practicalDeadline(before renewal: Date, calendar: Calendar) -> Date? {
         guard isValid, renewal.timeIntervalSinceReferenceDate.isFinite else { return nil }
         let day = calendar.startOfDay(for: renewal)
-        for offset in stride(from: 0, through: -7, by: -1) {
+        // A once-weekly schedule may have skipped its only shift this week.
+        for offset in stride(from: 0, through: -14, by: -1) {
             guard let startDay = calendar.date(byAdding: .day, value: offset, to: day),
                   let shift = shift(startingOn: startDay, calendar: calendar),
                   shift.start < renewal else { continue }
@@ -47,7 +50,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     func currentOrNextShift(after now: Date, calendar: Calendar) -> DateInterval? {
         guard isValid, now.timeIntervalSince1970.isFinite else { return nil }
         let day = calendar.startOfDay(for: now)
-        for offset in -1...7 {
+        for offset in -1...14 {
             guard let startDay = calendar.date(byAdding: .day, value: offset, to: day),
                   let shift = shift(startingOn: startDay, calendar: calendar),
                   shift.end > now else { continue }
@@ -56,7 +59,32 @@ struct WorkSchedule: Codable, Equatable, Sendable {
         return nil
     }
 
+    func shiftChoices(now: Date, calendar: Calendar) -> [Date] {
+        guard isValid, now.timeIntervalSinceReferenceDate.isFinite else { return [] }
+        let today = calendar.startOfDay(for: now)
+        return (0...1).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
+                  let shift = scheduledShift(startingOn: day, calendar: calendar),
+                  shift.end > now else { return nil }
+            return day
+        }
+    }
+
+    /// Also include yesterday if an overnight shift would still be running.
+    func pendingSkip(now: Date, calendar: Calendar) -> Date? {
+        guard isValid, let day = skippedShiftDay, abs(day.timeIntervalSince(now)) < 3 * 86_400,
+              let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)),
+              day <= tomorrow, let shift = scheduledShift(startingOn: day, calendar: calendar),
+              shift.end > now else { return nil }
+        return day
+    }
+
     private func shift(startingOn date: Date, calendar: Calendar) -> DateInterval? {
+        if let skippedShiftDay, calendar.isDate(date, inSameDayAs: skippedShiftDay) { return nil }
+        return scheduledShift(startingOn: date, calendar: calendar)
+    }
+
+    private func scheduledShift(startingOn date: Date, calendar: Calendar) -> DateInterval? {
         guard weekdays.contains(calendar.component(.weekday, from: date)),
               let day = calendar.dateInterval(of: .day, for: date),
               let start = boundary(hour: startHour, on: day.start, repeated: .first, calendar: calendar),
@@ -83,7 +111,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
 }
 
 struct WorkRecommendation: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case shiftWork, useReset, planReset, pace, wait }
+    enum Kind: Equatable, Sendable { case shiftWork, shortBlock, useReset, planReset, pace, wait }
 
     let kind: Kind
     let headline: String
@@ -108,18 +136,21 @@ enum WorkPlanner {
     private static let afterHoursHorizon: TimeInterval = 2 * 3600
 
     static func recommendation(usages: [ProviderUsage], assessments: [ProviderID: BurnAssessment],
-                               schedule: WorkSchedule?, now: Date, calendar: Calendar) -> WorkRecommendation? {
+                               schedule: WorkSchedule?, now: Date, calendar: Calendar,
+                               sampleLog: UsageSampleLog? = nil) -> WorkRecommendation? {
         guard let window = PlanningWindow(schedule: schedule, now: now, calendar: calendar) else { return nil }
         let current = usages.filter { $0.canAdvise(now: now) }
         let resets = current.compactMap { usage in
             resetRecommendation(for: usage, runsOutAt: assessments[usage.provider]?.runsOutAt, window: window)
         }
-        if let reset = resets.min(by: {
+        let reset = resets.min(by: {
             ($0.practicalDeadline ?? $0.exactDeadline, $0.exactDeadline, $0.provider.rawValue)
                 < ($1.practicalDeadline ?? $1.exactDeadline, $1.exactDeadline, $1.provider.rawValue)
-        }) {
-            return reset
-        }
+        })
+        // Keep an expiring grant first on the last useful shift. An upcoming
+        // ChatGPT review can also accompany today's choice of account.
+        if let reset, reset.provider != .chatgpt { return reset }
+        let reviewFirst = reset.map { ($0.practicalDeadline ?? $0.exactDeadline) <= window.horizon } ?? false
 
         func projectedLimit(_ usage: ProviderUsage) -> Date? {
             usage.currentRunOut(assessments[usage.provider]?.runsOutAt, now: now)
@@ -134,6 +165,7 @@ enum WorkPlanner {
             return $0.weekly.utilization > $1.weekly.utilization
         }
         for source in constrained {
+            if reviewFirst, source.provider != reset?.provider { continue }
             let out = projectedLimit(source)
             let needsBackup = source.weekly.utilization >= ResetPlanner.nearLimit || out != nil
             let alternatives = current.compactMap { candidate -> Opportunity? in
@@ -141,13 +173,23 @@ enum WorkPlanner {
                 guard candidate.provider != source.provider,
                       let renewal = SafeFile.plausibleReset(candidate.weekly.resetsAt, now: now),
                       candidate.weekly.utilization < constrainedUsage,
-                      assessment.runsOutAt == nil, !assessment.isBurningHot,
+                      assessment.runsOutAt == nil,
                       PaceStatus.of(candidate, assessment, now: now) != .ahead else { return nil }
                 let soon = window.deadline(before: renewal)
                 guard soon != nil || needsBackup else { return nil }
+                if assessment.isBurningHot {
+                    // A faster-than-usual hour can still leave plenty of
+                    // room. Offer only a short task, never a switch alert.
+                    guard source.weekly.utilization >= ResetPlanner.nearLimit, let soon,
+                          soon.effective.timeIntervalSince(now) >= 30 * 60,
+                          Opportunity.hasRoomForShortTask(candidate, assessment: assessment,
+                                                          now: now, log: sampleLog) else { return nil }
+                }
                 // A high reading alone isn't a reason to switch away from
                 // the account that will refill first in this work session.
-                if source.weekly.utilization < 100, out == nil,
+                // A reset expiring before the very next shift still needs
+                // a backup option while someone is working after hours.
+                if !reviewFirst, source.weekly.utilization < 100, out == nil,
                    let returns = source.weekly.resetsAt, returns <= renewal,
                    window.deadline(before: returns) != nil { return nil }
                 // A predicted shortfall is stronger evidence than a comparison
@@ -156,12 +198,17 @@ enum WorkPlanner {
                 guard gap >= meaningfulGap || (out != nil && PaceStatus.of(candidate, assessment, now: now) == .onPace)
                 else { return nil }
                 let deadline = soon ?? Deadline(exact: renewal, practical: nil)
-                return Opportunity(usage: candidate, deadline: deadline, soon: soon != nil)
+                return Opportunity(usage: candidate, deadline: deadline, soon: soon != nil,
+                                   shortOnly: assessment.isBurningHot)
             }
             if let best = alternatives.min(by: Opportunity.precedes) {
+                if let reset, source.provider == reset.provider {
+                    return best.paired(with: reset, reviewFirst: reviewFirst, window: window)
+                }
                 return best.recommendation(sparing: source, out: out, window: window)
             }
         }
+        if let reset { return reset }
         let blocked = current.filter { $0.weekly.utilization >= 100 }
         if !blocked.isEmpty,
            let recovery = recovery(blocked, incomplete: current.count < usages.count, window: window),
@@ -249,6 +296,14 @@ enum WorkPlanner {
             // Someone opening the app after work can still act before bed.
             // Do not schedule an additional alert outside their working hours.
             deadline = Deadline(exact: expiry, practical: nil)
+        } else if usage.provider == .chatgpt {
+            // A Saturday 03:00 expiry is a Friday evening decision. Show
+            // it while planning Thursday, even if expiry is over 48h away.
+            let practical = window.schedule?.practicalDeadline(before: exact, calendar: window.calendar)
+            let upcoming = Deadline(exact: exact, practical: practical)
+            guard upcoming.effective > window.now,
+                  upcoming.effective.timeIntervalSince(window.now) <= 48 * 3600 else { return nil }
+            deadline = upcoming
         } else {
             return nil
         }
@@ -257,6 +312,22 @@ enum WorkPlanner {
 
         let name = usage.provider.displayName
         let used = SafeNumber.int(usage.weekly.utilization)
+        if usage.provider == .chatgpt {
+            let isFull = reset.title.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() == "full reset"
+            let label = isFull ? "full reset" : "weekly reset"
+            let title = deadline.effective < expiry
+                ? "Review ChatGPT’s \(label) by \(window.when(deadline.effective))"
+                : "ChatGPT’s \(label) expires \(window.when(expiry))"
+            var text = "\(used)% used. "
+            if deadline.effective < expiry { text += "Expires \(window.when(expiry)). " }
+            if used >= 100 { text += "Use it if you need to continue. " }
+            else if mayHitLimitSooner { text += "Consider it before a long run. " }
+            text += "Using it may move the next renewal."
+            return WorkRecommendation(kind: mayHitLimitSooner ? .planReset : .useReset,
+                                      headline: title, detail: text, provider: usage.provider,
+                                      practicalDeadline: deadline.practical, exactDeadline: exact,
+                                      exactRenewal: SafeFile.plausibleReset(usage.weekly.resetsAt, now: window.now))
+        }
         let headline: String
         var detail = "A weekly reset would restore about \(used)% of your allowance. "
         if deadline.effective < exact {
@@ -280,10 +351,22 @@ enum WorkPlanner {
         let usage: ProviderUsage
         let deadline: Deadline
         let soon: Bool
+        let shortOnly: Bool
+
+        static func hasRoomForShortTask(_ account: ProviderUsage, assessment: BurnAssessment,
+                                        now: Date, log: UsageSampleLog?) -> Bool {
+            guard account.weekly.utilization <= 55, let recent = assessment.recentRate, recent > 0 else { return false }
+            switch WorkBlockEstimate.evaluate(usage: account, assessment: assessment, minutes: 60, now: now,
+                                              samples: log?.samples(for: account.provider) ?? []) {
+            case .estimate(let busy, _), .scenarios(_, let busy): return busy < 70
+            default: return false
+            }
+        }
 
         static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
             // Prefer room about to renew, but don't send work to a nearly
             // full account just because its renewal is a few minutes earlier.
+            if lhs.shortOnly != rhs.shortOnly { return !lhs.shortOnly }
             if lhs.soon != rhs.soon { return lhs.soon }
             let a = lhs.usage.weekly.utilization, b = rhs.usage.weekly.utilization
             if lhs.soon {
@@ -293,11 +376,47 @@ enum WorkPlanner {
             return (a, lhs.deadline.exact, lhs.usage.provider.rawValue) < (b, rhs.deadline.exact, rhs.usage.provider.rawValue)
         }
 
+        private func option(window: PlanningWindow) -> String {
+            let account = usage.provider.displayName
+            let timing = deadline.effective < deadline.exact
+                ? "Work ends \(window.when(deadline.effective))."
+                : "\(account) renews \(window.when(deadline.exact))."
+            let used = UsageWording.used(usage.weekly.utilization)
+            return shortOnly ? "\(used) and rising fast. Recheck in 30 min. \(timing)" : "\(used). \(timing)"
+        }
+
+        func paired(with reset: WorkRecommendation, reviewFirst: Bool,
+                    window: PlanningWindow) -> WorkRecommendation {
+            let name = usage.provider.displayName
+            if reviewFirst {
+                let alternative = shortOnly
+                    ? "\(name) is burning fast. Keep tasks short."
+                    : "\(name) has room for flexible work."
+                return WorkRecommendation(kind: reset.kind, headline: reset.headline,
+                                          detail: reset.detail + " " + alternative, provider: reset.provider,
+                                          practicalDeadline: reset.practicalDeadline, exactDeadline: reset.exactDeadline,
+                                          exactRenewal: reset.exactRenewal)
+            }
+            return WorkRecommendation(kind: shortOnly ? .shortBlock : .shiftWork,
+                                      headline: shortOnly ? "Try a short task in \(name)" : "Use \(name) for flexible work",
+                                      detail: "\(option(window: window))\n\(reset.headline). \(reset.detail)",
+                                      provider: usage.provider, practicalDeadline: deadline.practical,
+                                      exactDeadline: deadline.exact, exactRenewal: deadline.exact,
+                                      protectedProvider: reset.provider)
+        }
+
         func recommendation(sparing other: ProviderUsage, out: Date?, window: PlanningWindow) -> WorkRecommendation {
             let name = usage.provider.displayName
             let used = SafeNumber.int(usage.weekly.utilization)
             let otherUsed = SafeNumber.int(other.weekly.utilization)
             let peer = other.provider.displayName
+            if shortOnly {
+                return WorkRecommendation(kind: .shortBlock, headline: "Try a short task in \(name)",
+                                          detail: "\(option(window: window)) \(peer) is \(otherUsed)% used.",
+                                          provider: usage.provider, practicalDeadline: deadline.practical,
+                                          exactDeadline: deadline.exact, exactRenewal: deadline.exact,
+                                          protectedProvider: other.provider)
+            }
             var detail: String
             if other.weekly.utilization >= 100 {
                 detail = "\(peer) is at its limit. \(name) is \(used)% used. "

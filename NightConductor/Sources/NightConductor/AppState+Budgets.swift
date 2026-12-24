@@ -114,25 +114,56 @@ extension AppState {
                                                    now: now, calendar: .current))
         })
         raiseAlerts(settings: settings, now: now)
-        if settings.resetLapse { remindBeforeLapse(now: now) }
+        if settings.resetLapse {
+            let generation = historyGeneration
+            Task { [weak self] in
+                guard let self, self.historyGeneration == generation else { return }
+                await self.remindBeforeLapse(now: now)
+            }
+        }
     }
 
+    private static let lapseSentKey = "sentLapseReminders"
+
     /// One reminder during the final useful shift, or within the last day without a schedule.
-    private func remindBeforeLapse(now: Date) {
-        let key = "sentLapseReminders"
-        let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: Date] ?? [:]
-        // A reset lasts at most weeks; forget reminders older than 60 days.
-        var sent = stored.filter { now.timeIntervalSince($0.value) < 60 * 86_400 }
+    func remindBeforeLapse(now: Date, defaults: UserDefaults = .standard,
+                           isAllowed: @MainActor () async -> Bool = NotificationPermission.isAllowed,
+                           post: @MainActor (ProviderID, String) async throws -> Void = Notifications.postResetLapse) async {
+        guard !isScreenshot, AlertSettings.fromDefaults(defaults).resetLapse else { return }
+        let generation = historyGeneration
+        func sent() -> [String: Date] {
+            let stored = defaults.dictionary(forKey: Self.lapseSentKey) as? [String: Date] ?? [:]
+            return stored.filter { now.timeIntervalSince($0.value) < 60 * 86_400 }
+        }
         for usage in providers {
+            guard generation == historyGeneration else { return }
+            if let cutoff = historyClearedAt, usage.readAt <= cutoff { continue }
             guard let reminder = ResetPlanner.lapseReminder(
                 for: usage, runsOutAt: assessments[usage.provider]?.runsOutAt, schedule: workSchedule,
-                sent: Set(sent.keys), now: now, calendar: .current)
+                sent: Set(sent().keys).union(pendingLapseReminders.keys), now: now, calendar: .current)
             else { continue }
-            sent[reminder.key] = now
-            Notifications.postResetLapse(provider: usage.provider, body: reminder.body)
+            let token = UUID()
+            pendingLapseReminders[reminder.key] = token
+            defer {
+                if pendingLapseReminders[reminder.key] == token { pendingLapseReminders[reminder.key] = nil }
+            }
+            func stillEnabled() -> Bool {
+                pendingLapseReminders[reminder.key] == token && AlertSettings.fromDefaults(defaults).resetLapse
+                    && (usage.provider != .claude || defaults.bool(forKey: ClaudeUsagePage.enabledKey))
+            }
+            guard await isAllowed(), stillEnabled() else { continue }
+            do {
+                try await post(usage.provider, reminder.body)
+            } catch {
+                continue // Leave the grant eligible on the next refresh.
+            }
+            guard stillEnabled() else { continue }
+            // A different account may have finished while this one was awaiting acceptance.
+            var accepted = sent()
+            accepted[reminder.key] = now
+            defaults.set(accepted, forKey: Self.lapseSentKey)
             log("Reminded: \(usage.provider.displayName) free reset")
         }
-        if sent != stored { UserDefaults.standard.set(sent, forKey: key) }
     }
 
     /// Remember each provider's reset time; when it jumps a day or more
@@ -184,6 +215,8 @@ extension AppState {
                            samplesURL: URL = UsageSampleLog.defaultURL,
                            now: Date = Date()) {
         historyGeneration += 1
+        pendingLapseReminders.removeAll()
+        defaults.removeObject(forKey: Self.lapseSentKey)
         historyClearedAt = now
         WeeklyRecapExporter.discardPreview()
         LocalHistory.clearAll(defaults: defaults, samplesURL: samplesURL)
@@ -201,6 +234,7 @@ extension AppState {
         historyGeneration += 1
         lastLocalProviderRead = nil
         if !ClaudeUsagePage.isEnabled {
+            forgetClaudeLapseReminders()
             ClaudeUsagePage.forget()
             removeClaudePageReading()
         }
@@ -208,6 +242,16 @@ extension AppState {
             await refreshClaudePage()
             await refreshBudgets()
         }
+    }
+
+    /// Claude's reminder keys contain parsed grant titles and expiry dates.
+    func forgetClaudeLapseReminders(defaults: UserDefaults = .standard) {
+        let prefix = ProviderID.claude.rawValue + "-"
+        pendingLapseReminders = pendingLapseReminders.filter { !$0.key.hasPrefix(prefix) }
+        guard let sent = defaults.dictionary(forKey: Self.lapseSentKey) as? [String: Date] else { return }
+        let kept = sent.filter { !$0.key.hasPrefix(prefix) }
+        if kept.isEmpty { defaults.removeObject(forKey: Self.lapseSentKey) }
+        else if kept.count != sent.count { defaults.set(kept, forKey: Self.lapseSentKey) }
     }
 
     private func removeClaudePageReading() {

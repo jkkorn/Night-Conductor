@@ -14,8 +14,8 @@ import Foundation
 ///   • Keeps only short lines shaped like usage ("Weekly reset", "Expires
 ///     Dec 10…", "4 available"). Every other piece of text is dropped the
 ///     moment it's seen: never stored, logged or sent anywhere.
-///   • Stores only parsed usage, reset names, dates and reading time, in this
-///     app's preferences on this Mac. No network involved.
+///   • Stores only parsed usage, reset names, dates, a reported holiday
+///     multiplier and reading time in this app's preferences on this Mac.
 ///   • Never clicks, types or navigates: it only reads while you happen to
 ///     have Claude's Usage page open.
 enum ClaudeUsagePage {
@@ -27,6 +27,13 @@ enum ClaudeUsagePage {
     static let maxDepth = 60
     static let maxInventoryAge: TimeInterval = 86_400
 
+    /// Display only. Claude's percentage already reflects any extra allowance.
+    struct HolidayBonus: Equatable, Sendable {
+        let multiplier: Int
+        /// Calendar day only. The page doesn't report a time of day.
+        let endsOn: Date
+    }
+
     struct Reading: Equatable {
         let freeResets: [FreeReset]
         let availableCount: Int
@@ -36,6 +43,7 @@ enum ClaudeUsagePage {
         var renews: Date? = nil
         /// A percentage-only read does not establish whether grants exist.
         var inventoryKnown: Bool = true
+        var holidayBonus: HolidayBonus? = nil
     }
 
     // MARK: - Reading the screen (Accessibility)
@@ -164,12 +172,15 @@ enum ClaudeUsagePage {
         guard !line.isEmpty, line.count <= 80 else { return nil }
         guard !line.hasPrefix("Reset for free ") else { return nil }
         if weeklySectionBoundaries.contains(line) { return line }
+        // The badge may be part of the heading. It cannot establish a promotion by itself.
+        if line == "This week 2x" || line == "This week 2×" { return "This week" }
         if line.hasPrefix("Resets "),
            String(line.dropFirst("Resets ".count)).range(of: datedRenewalPattern, options: .regularExpression) != nil {
             return line
         }
         let patterns = [#"^Your usage$"#, #"^Limit resets$"#, #"^\d{1,2} available$"#,
                         #"^This week$"#, #"^\d{1,3}%( used)?$"#,
+                        weeklySummaryPattern, holidayEndPattern, holidayMultiplierPattern,
                         #"^Resets (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2}:\d{2} [AP]M$"#,
                         #"^[A-Za-z][A-Za-z0-9 ]{0,30} reset( · \d{1,2})?$"#,
                         #"^(All expire|Expires) [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{1,2}:\d{2} [AP]M GMT([+-]\d{1,2}(:\d{2})?)?$"#]
@@ -178,7 +189,12 @@ enum ClaudeUsagePage {
 
     private static let weeklySectionBoundaries: Set<String> = [
         "Fable", "Sonnet", "Opus", "Haiku", "Claude Code", "Cowork", "Limit resets", "Usage credits",
+        "Usage we’re covering for you", "Usage we're covering for you", "Holiday usage",
     ]
+    private static let weeklySummaryPattern = #"^[0-9]{1,3}% of your weekly limit used\.?$"#
+    private static let holidayEndPattern = #"^Ends (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{1,2}$"#
+    private static let holidayMultiplierPattern = #"^[2-9][x×] as far$"#
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     private static let datedRenewalPattern = #"^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}), (?:([0-9]{4}), )?([0-9]{1,2}):([0-9]{2}) (AM|PM)(?: GMT([+-][0-9]{1,2}(?::[0-9]{2})?))?$"#
 
     // MARK: - Parsing (pure)
@@ -186,12 +202,20 @@ enum ClaudeUsagePage {
     /// The page's free resets, or nil when this isn't the Usage page or the
     /// parse doesn't add up (we'd rather show nothing than something wrong).
     static func parse(_ lines: [String], now: Date, calendar: Calendar = .current) -> Reading? {
-        guard lines.contains("Your usage") else { return nil }
+        guard let heading = lines.firstIndex(of: "Your usage") else { return nil }
 
         // Only values within the weekly section may establish this week's
         // usage. A missing weekly value must not borrow a model's percentage.
         var weeklyUsed: Double?, renews: Date?
-        if let start = lines.firstIndex(of: "This week") {
+        if let start = lines[heading...].firstIndex(of: "This week") {
+            // Some level indicators only expose a bare number. In that case
+            // the explicit weekly summary above the meter is still evidence.
+            let summaries = Set(lines[heading..<start].compactMap { line -> Double? in
+                guard line.range(of: weeklySummaryPattern, options: .regularExpression) != nil,
+                      let n = Double(line.prefix(while: \.isNumber)), (0...100).contains(n) else { return nil }
+                return n
+            })
+            var invalidRenewal = false
             for line in lines[start...] {
                 if weeklySectionBoundaries.contains(line) { break }
                 let suffix = line.hasSuffix("% used") ? "% used" : "%"
@@ -201,13 +225,19 @@ enum ClaudeUsagePage {
                     guard let date = renewalDate(String(line.dropFirst("Resets ".count)), now: now, calendar: calendar) else {
                         // A displayed past/invalid renewal cannot become a
                         // fresh percentage with an apparently unknown window.
-                        weeklyUsed = nil
+                        invalidRenewal = true
                         break
                     }
                     renews = date
                 }
                 if weeklyUsed != nil && renews != nil { break }
             }
+            if let weeklyUsed, !summaries.isEmpty && !summaries.contains(weeklyUsed) {
+                // Do not combine values from different page refreshes.
+                return nil
+            }
+            if summaries.count > 1 { return nil }
+            weeklyUsed = invalidRenewal ? nil : weeklyUsed ?? summaries.first
         }
 
         let resets: [FreeReset]
@@ -223,7 +253,35 @@ enum ClaudeUsagePage {
         }
         guard weeklyUsed != nil || lines.contains("Limit resets") else { return nil }
         return Reading(freeResets: resets, availableCount: available, weeklyUsed: weeklyUsed, renews: renews,
-                       inventoryKnown: lines.contains("Limit resets"))
+                       inventoryKnown: lines.contains("Limit resets"),
+                       holidayBonus: parseHolidayBonus(lines[heading...], now: now, calendar: calendar))
+    }
+
+    /// Only accept a labelled offer with its own multiplier and end date.
+    /// Never use a plan badge, a weekly renewal or a grant expiry as a proxy.
+    private static func parseHolidayBonus(_ lines: ArraySlice<String>, now: Date, calendar: Calendar) -> HolidayBonus? {
+        guard now.timeIntervalSinceReferenceDate.isFinite,
+              let start = lines.firstIndex(of: "Holiday usage") else { return nil }
+        let section = lines[start...].prefix { $0 == "Holiday usage" || !weeklySectionBoundaries.contains($0) }
+        let ends = Set(section.filter { $0.range(of: holidayEndPattern, options: .regularExpression) != nil })
+        let multipliers = Set(section.compactMap { line -> Int? in
+            guard line.range(of: holidayMultiplierPattern, options: .regularExpression) != nil else { return nil }
+            return Int(line.prefix(1))
+        })
+        guard ends.count == 1, let end = ends.first, multipliers.count == 1, let multiplier = multipliers.first else { return nil }
+        let parts = end.split(separator: " ")
+        guard parts.count == 3, let index = months.firstIndex(of: String(parts[1])),
+              let day = Int(parts[2]) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = calendar.timeZone
+        let year = cal.component(.year, from: now)
+        for candidate in [year, year + 1] {
+            let components = DateComponents(year: candidate, month: index + 1, day: day)
+            guard let date = cal.date(from: components), cal.dateComponents([.year, .month, .day], from: date) == components,
+                  date >= cal.startOfDay(for: now), date.timeIntervalSince(now) <= 31 * 86_400 else { continue }
+            return HolidayBonus(multiplier: multiplier, endsOn: date)
+        }
+        return nil
     }
 
     /// A near-future weekly renewal, including a dated label after the week
@@ -242,7 +300,6 @@ enum ClaudeUsagePage {
         func part(_ index: Int) -> String? {
             Range(match.range(at: index), in: text).map { String(text[$0]) }
         }
-        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         guard let monthName = part(1), let month = months.firstIndex(of: monthName).map({ $0 + 1 }),
               let day = part(2).flatMap(Int.init), (1...31).contains(day),
               let hour = part(4).flatMap(Int.init), (1...12).contains(hour),
@@ -360,6 +417,10 @@ enum ClaudeUsagePage {
                                    "inventoryKnown": reading.inventoryKnown]
         if let used = reading.weeklyUsed { blob["weeklyUsed"] = used }
         if let renews = reading.renews { blob["renews"] = renews.timeIntervalSince1970 }
+        if let bonus = reading.holidayBonus {
+            blob["holidayMultiplier"] = bonus.multiplier
+            blob["holidayEndsOn"] = bonus.endsOn.timeIntervalSince1970
+        }
         defaults.set(blob, forKey: storeKey)
     }
 
@@ -370,9 +431,10 @@ enum ClaudeUsagePage {
         let renews: Date?
         /// False means the inventory is unknown, rather than known empty.
         let inventoryIsFresh: Bool
+        let holidayBonus: HolidayBonus?
     }
 
-    static func stored(now: Date, defaults: UserDefaults = .standard) -> Stored? {
+    static func stored(now: Date, defaults: UserDefaults = .standard, calendar: Calendar = .current) -> Stored? {
         guard let blob = defaults.dictionary(forKey: storeKey),
               let readAtSeconds = SafeFile.finiteNumber(blob["readAt"]),
               let readAt = SafeFile.validatedReadAt(Date(timeIntervalSince1970: readAtSeconds), now: now),
@@ -390,9 +452,17 @@ enum ClaudeUsagePage {
             return expires > now ? FreeReset(id: String(id.prefix(80)), title: String(title.prefix(40)), expiresAt: expires) : nil
         }
         let used = SafeFile.finiteNumber(blob["weeklyUsed"])
+        var bonus: HolidayBonus?
+        if now.timeIntervalSince(readAt) <= maxInventoryAge,
+           let n = SafeFile.finiteNumber(blob["holidayMultiplier"]), (2...9).contains(n), n.rounded() == n,
+           let seconds = SafeFile.finiteNumber(blob["holidayEndsOn"]),
+           let day = SafeFile.plausibleReset(Date(timeIntervalSince1970: seconds), now: readAt),
+           day >= calendar.startOfDay(for: now), calendar.startOfDay(for: day) == day {
+            bonus = HolidayBonus(multiplier: Int(n), endsOn: day)
+        }
         return Stored(resets: resets, readAt: readAt,
                       weeklyUsed: used.flatMap { (0...100).contains($0) ? $0 : nil }, renews: renews,
-                      inventoryIsFresh: inventoryIsFresh)
+                      inventoryIsFresh: inventoryIsFresh, holidayBonus: bonus)
     }
 
     /// The account API confirms a weekly meter, never a reset balance. A
@@ -432,6 +502,8 @@ enum ClaudeUsagePage {
                                    isResetSinceReading: true)
         }
         merged?.freeResets = page.resets
+        merged?.resetInventoryReadAt = page.inventoryIsFresh ? page.readAt : nil
+        merged?.holidayBonus = page.holidayBonus
         return merged
     }
 

@@ -32,8 +32,10 @@ struct ResetInventorySummary: Equatable {
             return name
         }
         var notes: [String] = []
-        if models.count == 1, groups.count == 1 {
-            notes.append("\(models[0]) only; does not reset the whole week.")
+        if models == ["Fable"] {
+            notes.append("A Fable reset gives back only the weekly usage spent on Fable.")
+        } else if models.count == 1, groups.count == 1 {
+            notes.append("Applies only to \(models[0]).")
         } else if !models.isEmpty {
             notes.append("Model resets do not reset the whole week.")
         }
@@ -43,15 +45,19 @@ struct ResetInventorySummary: Equatable {
         scopeNote = notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
-    static func expiryLabel(for reset: FreeReset) -> String {
+    static func expiryLabel(for reset: FreeReset, count: Int = 1) -> String {
+        let prefix = count > 1 ? "\(count) " : ""
+        let ending = count > 1 ? "resets expire" : "reset expires"
         switch Scope(title: reset.title) {
-        case .weekly: return "weekly reset expires"
-        case .model(let name): return "\(name) reset expires"
-        case .unknown: return "reset expires (scope unknown)"
+        case .full: return "\(prefix)full \(ending)"
+        case .weekly: return "\(prefix)weekly \(ending)"
+        case .model(let name): return "\(prefix)\(name) \(ending)"
+        case .unknown: return "\(prefix)\(ending) (scope unknown)"
         }
     }
 
     private enum Scope: Hashable {
+        case full
         case weekly
         case model(String)
         case unknown
@@ -59,7 +65,8 @@ struct ResetInventorySummary: Equatable {
         init(title: String) {
             let normalized = title.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
             switch normalized {
-            case "weekly reset", "full reset", "rate limit reset": self = .weekly
+            case "full reset": self = .full
+            case "weekly reset", "rate limit reset": self = .weekly
             case "fable reset": self = .model("Fable")
             case "sonnet reset": self = .model("Sonnet")
             case "opus reset": self = .model("Opus")
@@ -70,7 +77,8 @@ struct ResetInventorySummary: Equatable {
 
         var order: String {
             switch self {
-            case .weekly: return "0"
+            case .full: return "0a"
+            case .weekly: return "0b"
             case .model(let name): return "1" + name
             case .unknown: return "2"
             }
@@ -79,6 +87,7 @@ struct ResetInventorySummary: Equatable {
         func label(count: Int, compact: Bool) -> String {
             let noun = count == 1 ? "reset" : "resets"
             switch self {
+            case .full: return compact ? "\(count) full" : "\(count) full \(noun)"
             case .weekly: return compact ? "\(count) weekly" : "\(count) weekly \(noun)"
             case .model(let name): return compact ? "\(count) \(name)" : "\(count) \(name) \(noun)"
             case .unknown: return compact ? "\(count) unknown scope" : "\(count) \(noun), scope unknown"

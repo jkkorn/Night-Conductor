@@ -22,9 +22,17 @@ enum Notifications {
              body: "Your weekly allowance is fresh again.\(nextText)")
     }
 
-    static func postResetLapse(provider: ProviderID, body: String) {
-        post(id: "night-conductor.lapse.\(provider.rawValue)",
-             title: "\(provider.displayName) free reset reminder", body: body)
+    /// Called only after checking authorization. Refreshing never prompts.
+    /// Returning means the notification center accepted the request.
+    static func postResetLapse(provider: ProviderID, body: String) async throws {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { throw CancellationError() }
+        let content = UNMutableNotificationContent()
+        content.title = "\(provider.displayName) free reset reminder"
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "night-conductor.lapse.\(provider.rawValue)",
+                                            content: content, trigger: nil)
+        try await UNUserNotificationCenter.current().add(request)
     }
 
     private static func post(id: String, title: String, body: String) {

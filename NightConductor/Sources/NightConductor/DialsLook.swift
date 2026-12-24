@@ -32,7 +32,7 @@ struct DialsLook: View {
             } else if state.workRecommendation == nil {
                 summaryCard(DialsCard.of(rows: rows, bestMove: state.bestMove))
             }
-            let resetRows = rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+            let resetRows = rows.filter(FreeResetLine.shown)
             if !resetRows.isEmpty {
                 VStack(alignment: .leading, spacing: Design.m) {
                     ForEach(resetRows) { row in
@@ -50,11 +50,11 @@ struct DialsLook: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if state.workRecommendation != nil || state.bestMove?.id != row.id {
-                                Text(FreeResetLine.text(row))
+                                Text(FreeResetLine.text(row, isScreenshot: state.isScreenshot))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if row.usage.provider == .claude {
-                                ClaudeResetActions()
+                                ClaudeResetActions(bonus: row.usage.holidayBonus)
                             }
                         }
                     }

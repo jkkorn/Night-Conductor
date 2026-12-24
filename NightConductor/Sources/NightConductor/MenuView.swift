@@ -236,7 +236,7 @@ struct AboutSection: View {
         VStack(spacing: Design.s) {
             HStack {
                 Button("Preview my AI week", systemImage: "square.and.arrow.up") {
-                    shareResult = WeeklyRecapExporter.preview(recap: WeeklyRecap.make(log: state.sampleLog))
+                    shareResult = WeeklyRecapExporter.preview(log: state.sampleLog)
                         ? nil : "The preview could not be created. Please try again."
                 }
                 .help("Preview a Story image before choosing whether to copy or save it")
@@ -331,6 +331,9 @@ struct SettingsPane: View {
             Toggle("Remind me before my last chance to use a free reset", isOn: $alertResetLapse)
                 .font(.caption)
                 .toggleStyle(.checkbox)
+                .onChange(of: alertResetLapse) { _, enabled in
+                    if enabled && !state.isScreenshot { Notifications.requestAuthorizationIfNeeded() }
+                }
             Toggle("Suggest a switch before an allowance renews", isOn: $alertSwitchWork)
                 .font(.caption).toggleStyle(.checkbox)
                 .onChange(of: alertSwitchWork) { _, enabled in
@@ -429,7 +432,7 @@ struct ClaudePageSetting: View {
                     state.claudePageReadingChanged()
                     refreshStatus()
                 }
-            Text("Uses macOS Accessibility to read usage-shaped text in Claude’s focused window. Bring Claude’s Usage page to the front. Stores parsed reset names and dates, weekly percentage, renewal time, and read time on this Mac. The parsed page data isn’t sent over the network. Turning this off forgets the saved reading.")
+            Text("Uses macOS Accessibility to read usage-shaped text in Claude’s focused window. Bring Claude’s Usage page to the front. Stores reset names and dates, weekly usage, renewal time, any holiday multiplier and end date, and read time on this Mac. The parsed page data isn’t sent over the network. Turning this off forgets the saved reading.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if enabled {

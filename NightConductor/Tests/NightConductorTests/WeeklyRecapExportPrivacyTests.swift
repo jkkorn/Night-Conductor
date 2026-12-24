@@ -4,6 +4,18 @@ import XCTest
 
 final class WeeklyRecapExportPrivacyTests: XCTestCase {
     @MainActor
+    func testReplacingAStoryRejectsThePreviousSave() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let obsolete = WeeklyRecapExporter.pendingWrite(Data("weekly".utf8))
+        WeeklyRecapExporter.invalidatePendingSave()
+        let profile = Data("profile".utf8)
+        XCTAssertEqual(WeeklyRecapExporter.pendingWrite(profile)(url), true)
+        XCTAssertNil(obsolete(url))
+        XCTAssertEqual(try Data(contentsOf: url), profile)
+    }
+
+    @MainActor
     func testForgettingPreviewInvalidatesPendingSaveWithoutDeletingEarlierExport() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

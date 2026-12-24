@@ -7,12 +7,33 @@ struct FreeReset: Equatable, Sendable, Identifiable {
     let expiresAt: Date?
 }
 
-/// What to do about an account's free resets, from first principles: a free
-/// reset is worth exactly how much of the week you've used when you redeem it.
-/// So a reset that would lapse unused should be redeemed as late as possible,
-/// after spending what's left, and one that outlives the week is kept.
+extension ProviderUsage {
+    /// Spending decisions need a measured percentage from the current window.
+    /// A missing renewal is allowed when the source still reports current usage.
+    func canUseForPlanning(now: Date) -> Bool {
+        !isResetSinceReading && !isOld(now: now) && (0...100).contains(weekly.utilization)
+            && (weekly.resetsAt.map { $0.timeIntervalSince1970.isFinite && $0 > now } ?? true)
+    }
+
+    func canAdvise(now: Date) -> Bool {
+        canUseForPlanning(now: now) && (0...WorkPlanner.decisionAge).contains(now.timeIntervalSince(readAt))
+    }
+
+    /// A cached forecast stops being actionable when either its prediction
+    /// or the allowance window has passed.
+    func currentRunOut(_ prediction: Date?, now: Date) -> Date? {
+        guard canUseForPlanning(now: now), let prediction, let renewal = weekly.resetsAt,
+              prediction > now, prediction < renewal else { return nil }
+        return prediction
+    }
+}
+
+/// A free reset only helps if there's time to use the restored allowance.
+/// A planning deadline can precede the actual expiry of a grant.
 enum ResetAdvice: Equatable {
     case none
+    /// A grant was reported, but the current week's usage is unavailable.
+    case readingUnavailable
     /// Nothing at risk this week.
     case keep(count: Int, nextExpiry: Date?)
     /// Lapses (or becomes worthless) before you'd use it: spend `roomLeft`
@@ -31,7 +52,7 @@ enum ResetAdvice: Equatable {
     /// Worth a look (and a colored line), as opposed to "nothing to do".
     var isActionable: Bool {
         switch self {
-        case .none, .keep: return false
+        case .none, .readingUnavailable, .keep: return false
         default: return true
         }
     }
@@ -47,13 +68,14 @@ struct PlannerEvent: Equatable, Identifiable {
     /// Which reset an expiry or deadline is about, so two resets expiring at
     /// the same second stay distinct.
     var resetID: String? = nil
-    var id: String { "\(provider.rawValue)-\(kind)-\(Int(date.timeIntervalSince1970))-\(resetID ?? "")" }
+    var id: String { "\(provider.rawValue)-\(kind)-\(SafeNumber.int(date.timeIntervalSince1970, .towardZero))-\(resetID ?? "")" }
 }
 
 enum ResetPlanner {
-    /// A reset that expires this soon after the natural reset would lapse
-    /// before the new week is half used, so it belongs to THIS week.
-    static let carryWindow: TimeInterval = 3.5 * 86_400
+    /// Save a grant that still has a useful block of work after renewal.
+    /// Without a schedule, a full day covers every time of day once.
+    private static let usefulWork: TimeInterval = 3600
+    private static let unscheduledCarry: TimeInterval = 24 * 3600
     /// "Near the limit": redeeming now captures almost the whole week.
     static let nearLimit = 90.0
     /// At the limit, a wait shorter than this isn't worth a reset.
@@ -63,40 +85,63 @@ enum ResetPlanner {
     /// close to expiring counts as at risk.
     static let unknownRenewalWindow: TimeInterval = 7 * 86_400
 
-    static func advice(for usage: ProviderUsage, runsOutAt: Date?, now: Date) -> ResetAdvice {
+    static func advice(for usage: ProviderUsage, runsOutAt: Date?, now: Date,
+                       schedule: WorkSchedule? = nil, calendar: Calendar = .current) -> ResetAdvice {
         // A reset that already expired is not one you have.
-        let resets = usage.freeResets.filter { ($0.expiresAt ?? .distantFuture) > now }
+        let resets = usage.freeResets.filter { $0.expiresAt.map { $0.timeIntervalSince1970.isFinite && $0 > now } ?? true }
         guard !resets.isEmpty else { return .none }
+        guard usage.canUseForPlanning(now: now) else { return .readingUnavailable }
+        let runsOutAt = usage.currentRunOut(runsOutAt, now: now)
         let used = usage.weekly.utilization
         let renews = usage.weekly.resetsAt.flatMap { $0 > now ? $0 : nil }
+        let schedule = schedule.flatMap { $0.isValid ? $0 : nil }
 
-        let atRisk: [(FreeReset, Date)] = resets.compactMap { r in
-            guard let expires = r.expiresAt else { return nil }
-            guard let renews else {
-                return expires.timeIntervalSince(now) <= unknownRenewalWindow ? (r, expires) : nil
-            }
-            if expires <= renews { return (r, expires) }
-            if expires.timeIntervalSince(renews) <= carryWindow { return (r, renews) }
-            return nil
+        func usefulTime(from start: Date, to end: Date, withoutSchedule fallback: TimeInterval) -> Bool {
+            guard let schedule else { return end.timeIntervalSince(start) >= fallback }
+            // A recurring schedule repeats weekly. Avoid walking months of dates for long-lived grants.
+            if end.timeIntervalSince(start) > 14 * 86_400 { return true }
+            return schedule.workSeconds(from: start, to: end, calendar: calendar) >= usefulWork
         }
-        if let (reset, deadline) = atRisk.min(by: { $0.1 < $1.1 }) {
+
+        // Only a reset that gives back the whole week is worth timing against
+        // the week; a model-only reset (Fable) is listed, not planned around.
+        let whole = resets.filter(\.isWholeWeek)
+        if !whole.isEmpty, !usage.canAdvise(now: now) {
+            return .readingUnavailable
+        }
+        // Later grants can only have more work time after renewal. Check
+        // the first expiry once, even for a large inventory with tied dates.
+        func planningDeadline(_ reset: FreeReset) -> Date? {
+            guard let expires = reset.expiresAt else { return nil }
+            guard let renews else {
+                return expires.timeIntervalSince(now) <= unknownRenewalWindow ? expires : nil
+            }
+            if expires <= renews { return expires }
+            guard !usefulTime(from: renews, to: expires, withoutSchedule: unscheduledCarry),
+                  usefulTime(from: now, to: renews, withoutSchedule: usefulWork) else { return nil }
+            return renews
+        }
+        if let reset = whole.min(by: {
+            ($0.expiresAt ?? .distantFuture, $0.id) < ($1.expiresAt ?? .distantFuture, $1.id)
+        }), let deadline = planningDeadline(reset) {
             if used >= nearLimit { return .redeemNow(reset: reset, deadline: deadline) }
-            if let out = runsOutAt, out > now, out < deadline {
+            if let out = runsOutAt, out < deadline {
                 return .redeemWhenOut(reset: reset, runsOutAt: out, deadline: deadline)
             }
             return .spendThenRedeem(reset: reset, deadline: deadline, roomLeft: max(0, 100 - used))
         }
-        if used >= 100 {
+        if used >= 100, !whole.isEmpty {
             if let renews {
-                if renews.timeIntervalSince(now) > worthIt {
-                    return .atLimit(wait: renews.timeIntervalSince(now), count: resets.count)
+                if usefulTime(from: now, to: renews, withoutSchedule: worthIt) {
+                    return .atLimit(wait: renews.timeIntervalSince(now), count: whole.count)
                 }
             } else {
-                return .atLimit(wait: nil, count: resets.count)
+                return .atLimit(wait: nil, count: whole.count)
             }
         }
-        if let runsOutAt, runsOutAt > now, used < 100 {
-            return .coverShortfall(runsOutAt: runsOutAt, count: resets.count)
+        if let runsOutAt, let renews, used < 100, !whole.isEmpty,
+           usefulTime(from: runsOutAt, to: renews, withoutSchedule: worthIt) {
+            return .coverShortfall(runsOutAt: runsOutAt, count: whole.count)
         }
         let next = resets.compactMap(\.expiresAt).min()
         return .keep(count: resets.count, nextExpiry: next)
@@ -105,50 +150,120 @@ enum ResetPlanner {
     /// How long before a redeem-by deadline the reminder goes out.
     static let lapseLead: TimeInterval = 24 * 3600
 
-    /// The dedupe key of a "use it before it lapses" reminder that is due
-    /// now, or nil. Due once per reset, inside the last day.
-    static func lapseAlertKey(_ advice: ResetAdvice, provider: ProviderID, sent: Set<String>, now: Date) -> String? {
+    /// With working hours, notify during the final shift before the planning
+    /// deadline. A weekend expiry can therefore prompt on Friday morning.
+    static func lapseAlertKey(_ advice: ResetAdvice, provider: ProviderID, sent: Set<String>, now: Date,
+                              schedule: WorkSchedule? = nil, calendar: Calendar = .current) -> String? {
         let reset: FreeReset, deadline: Date
         switch advice {
         case .spendThenRedeem(let r, let d, _), .redeemNow(let r, let d), .redeemWhenOut(let r, _, let d):
             (reset, deadline) = (r, d)
         default: return nil
         }
-        let left = deadline.timeIntervalSince(now)
-        guard left > 0, left <= lapseLead else { return nil }
+        guard deadline > now else { return nil }
         let key = "\(provider.rawValue)-\(reset.id)"
-        return sent.contains(key) ? nil : key
+        guard !sent.contains(key) else { return nil }
+        if let schedule, schedule.isValid {
+            guard let shift = schedule.currentOrNextShift(after: now, calendar: calendar), shift.start <= now,
+                  let end = schedule.practicalDeadline(before: deadline, calendar: calendar),
+                  end > now, end <= shift.end else { return nil }
+        } else if deadline.timeIntervalSince(now) > lapseLead { return nil }
+        return key
     }
 
-    /// Worth a mark in the menu bar: a free reset that will go unused unless
-    /// you act within two days.
+    static func lapseReminder(for usage: ProviderUsage, runsOutAt: Date?, schedule: WorkSchedule?,
+                              sent: Set<String>, now: Date, calendar: Calendar) -> (key: String, body: String)? {
+        let advice = advice(for: usage, runsOutAt: runsOutAt, now: now, schedule: schedule, calendar: calendar)
+        guard let key = lapseAlertKey(advice, provider: usage.provider, sent: sent, now: now,
+                                      schedule: schedule, calendar: calendar),
+              let expiry = deadline(of: advice) else { return nil }
+        let renewal = usage.weekly.resetsAt.flatMap { $0 < expiry ? $0 : nil }
+        let cutoff = renewal ?? expiry
+        var body = ""
+        if let end = schedule?.practicalDeadline(before: cutoff, calendar: calendar), end < cutoff {
+            body += "Work ends \(ResetWatch.deadline(end, now: now, calendar: calendar)). "
+        }
+        if let renewal { body += "Your week renews \(ResetWatch.deadline(renewal, now: now, calendar: calendar)). " }
+        body += "Free reset expires \(ResetWatch.deadline(expiry, now: now, calendar: calendar)). "
+        body += "\(SafeNumber.int(usage.weekly.utilization))% used. "
+        body += usage.weekly.utilization >= 100 ? "Use it if you need to keep working." : "Use it only if you need more."
+        return (key, body)
+    }
+
+    /// Calendars must show the provider's expiry, even if it makes sense
+    /// to review the grant before the week renews.
+    static func deadline(of advice: ResetAdvice) -> Date? {
+        switch advice {
+        case .spendThenRedeem(let r, let d, _), .redeemNow(let r, let d), .redeemWhenOut(let r, _, let d):
+            return r.expiresAt ?? d
+        default: return nil
+        }
+    }
+
+    /// A free reset that will go unused unless you act within two days:
+    /// worth a warm color, not just a tip.
     static func needsAttentionSoon(_ advice: ResetAdvice, now: Date) -> Bool {
         switch advice {
         case .spendThenRedeem(_, let d, _), .redeemNow(_, let d), .redeemWhenOut(_, _, let d):
-            return d.timeIntervalSince(now) <= 2 * 86_400
+            return d > now && d.timeIntervalSince(now) <= 2 * 86_400
         default: return false
         }
     }
 
-    /// One plain sentence per advice. No em dashes, ever.
+    /// Your average daily use so far this week, once there's a day of it.
+    static func dailyPace(_ usage: ProviderUsage, now: Date) -> Double? {
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart else { return nil }
+        let days = usage.readAt.timeIntervalSince(start) / 86_400
+        guard days >= 1 else { return nil }
+        return usage.weekly.utilization / days
+    }
+
+    /// Spending the room left before the deadline would take well above
+    /// your real pace: the reset will most likely lapse. Not a call to act.
+    static func likelyUnused(_ advice: ResetAdvice, usage: ProviderUsage, now: Date) -> Bool {
+        guard case .spendThenRedeem(_, let deadline, let room) = advice,
+              let pace = dailyPace(usage, now: now) else { return false }
+        let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
+        return room / days > max(2 * pace, pace + 10)
+    }
+
+    /// The same sentence, checked against your real pace: spending advice
+    /// you'd need to triple your pace to follow is said as what it is.
+    static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date, usage: ProviderUsage?) -> String {
+        if case .readingUnavailable = advice, let usage,
+           let expiry = usage.freeResets.compactMap(\.expiresAt).filter({ $0 > now && $0.timeIntervalSince1970.isFinite }).min() {
+            return "Last reported expiry \(expiry.formatted(.dateTime.month(.abbreviated).day().hour().minute())). Refresh \(provider.displayName) before deciding."
+        }
+        if case .spendThenRedeem(let r, let deadline, let room) = advice, let usage,
+           let pace = dailyPace(usage, now: now) {
+            if likelyUnused(advice, usage: usage, now: now) {
+                func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
+                return "Free reset \(expiryFact(r, deadline: deadline, when: when)). \(UsageWording.used(100 - room)). "
+                    + "At about \(SafeNumber.int(pace))% a day, the reset will likely go unused."
+            }
+        }
+        return sentence(advice, provider: provider, now: now)
+    }
+
     static func sentence(_ advice: ResetAdvice, provider: ProviderID, now: Date) -> String {
         func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.abbreviated).hour().minute()) }
         func plural(_ n: Int) -> String { n == 1 ? "1 free reset" : "\(n) free resets" }
         switch advice {
         case .none:
             return "No free resets right now."
+        case .readingUnavailable:
+            return "Refresh your \(provider.displayName) usage to see when to use a free reset."
         case .keep(let count, let next):
             let tail = next.map { ", the next expires \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
             return "\(plural(count))\(tail). Nothing to do this week."
         case .spendThenRedeem(let r, let deadline, let room):
-            let days = max(deadline.timeIntervalSince(now) / 86_400, 0.5)
-            let perDay = Int((room / days).rounded())
-            return "A free reset \(expiryFact(r, deadline: deadline, when: when)). Spend the \(Int(room.rounded()))% "
-                + "you have left (about \(perDay)% a day), then use it before \(when(deadline))."
+            return "Free reset \(expiryFact(r, deadline: deadline, when: when)). "
+                + "\(UsageWording.used(100 - room)). Use your current allowance first. "
+                + "If you need more, review the reset before \(when(deadline)) (\(ResetWatch.countdown(to: deadline, now: now)))."
         case .redeemWhenOut(let r, let out, let deadline):
-            return "You'll run out \(when(out)). Use a free reset then: one \(expiryFact(r, deadline: deadline, when: when))."
+            return "At this pace you’ll hit the limit \(when(out)). Use the reset then if needed. It \(expiryFact(r, deadline: deadline, when: when))."
         case .redeemNow(let r, let deadline):
-            return "You're near the limit and a free reset \(expiryFact(r, deadline: deadline, when: when)). Use it now."
+            return "Free reset \(expiryFact(r, deadline: deadline, when: when)). Use it if you need more this week."
         case .coverShortfall(let out, let count):
             return count == 1
                 ? "You'll run out \(when(out)). Use your free reset then instead of waiting."
@@ -161,44 +276,44 @@ enum ResetPlanner {
         }
     }
 
-    /// The real expiry, said truthfully: "expires Sat 19:38", plus "soon
-    /// after your week renews Thu 09:16" when the redeem-by deadline is the
-    /// renewal rather than the expiry itself.
+    /// The grant and the week can end on different days.
     private static func expiryFact(_ r: FreeReset, deadline: Date, when: (Date) -> String) -> String {
         guard let expires = r.expiresAt else { return "is about to go unused" }
-        if expires > deadline.addingTimeInterval(60) {
-            return "expires \(when(expires)), soon after your week renews \(when(deadline))"
+        if expires > deadline {
+            return "expires \(when(expires)). Your week renews first on \(when(deadline))"
         }
         return "expires \(when(expires))"
     }
 
     /// The week ahead, soonest first: renewals, run-outs, redeem-by deadlines
     /// and expiries of resets you're keeping.
-    static func agenda(rows: [(usage: ProviderUsage, runsOutAt: Date?)], now: Date) -> [PlannerEvent] {
+    static func agenda(rows: [(usage: ProviderUsage, runsOutAt: Date?)], now: Date,
+                       schedule: WorkSchedule? = nil, calendar: Calendar = .current) -> [PlannerEvent] {
         var events: [PlannerEvent] = []
         for (usage, runsOutAt) in rows {
             let p = usage.provider
             let name = p.displayName
             if let renews = usage.weekly.resetsAt, renews > now {
-                events.append(PlannerEvent(date: renews, provider: p, kind: .weekResets, text: "\(name) week resets"))
+                events.append(PlannerEvent(date: renews, provider: p, kind: .weekResets, text: "\(name) week renews"))
             }
-            if let out = runsOutAt, out > now {
+            if usage.canAdvise(now: now), let out = usage.currentRunOut(runsOutAt, now: now) {
                 events.append(PlannerEvent(date: out, provider: p, kind: .runsOut, text: "\(name) runs out"))
             }
-            let advice = advice(for: usage, runsOutAt: runsOutAt, now: now)
+            let advice = advice(for: usage, runsOutAt: runsOutAt, now: now, schedule: schedule, calendar: calendar)
             var deadlineID: String?
             switch advice {
             case .spendThenRedeem(let r, let deadline, _), .redeemNow(let r, let deadline),
              .redeemWhenOut(let r, _, let deadline):
+                guard r.expiresAt == deadline else { break }
                 deadlineID = r.id
                 events.append(PlannerEvent(date: deadline, provider: p, kind: .redeemBy,
-                                           text: "Use \(name)'s free reset before this", resetID: r.id))
+                                           text: "Last moment to use \(name)'s free reset", resetID: r.id))
             default: break
             }
             for r in usage.freeResets where r.id != deadlineID {
                 guard let e = r.expiresAt, e > now else { continue }
                 events.append(PlannerEvent(date: e, provider: p, kind: .resetExpires,
-                                           text: "\(name) free reset expires", resetID: r.id))
+                                           text: "\(name) \(ResetInventorySummary.expiryLabel(for: r))", resetID: r.id))
             }
         }
         return events.sorted { $0.date < $1.date }

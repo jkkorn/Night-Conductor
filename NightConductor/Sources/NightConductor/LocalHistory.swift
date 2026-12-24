@@ -5,12 +5,17 @@ import Foundation
 /// anything older versions stored about resumes. Settings and
 /// credentials are not touched.
 enum LocalHistory {
-    static let defaultsKeys = [
-        // left behind by the auto-resume versions (1.1.0 and earlier)
+    static let cutoffKey = "usageHistoryClearedAt"
+    /// Left behind by the auto-resume versions (1.1.0 and earlier).
+    static let legacyKeys = [
         "resumeHistory", "holdLog", "powerLog", "summaryKeys", "summaryBackgroundKeys", "summaryTitle",
         "ledgerDay", "ledgerDayTotal", "ledgerCounts", "ledgerFailures", "ledgerLastResumed",
         "nightCounts", "nightFailures", "nightKey", "pinnedSessions", "lastSummaryNight",
     ]
+
+    /// Everything "Clear history" wipes: the legacy keys plus what this
+    /// version remembers (Claude's free resets read from its Usage page).
+    static let defaultsKeys = ["claudeUsagePageResets"] + legacyKeys
 
     /// Set once the leftovers from the auto-resume versions are gone.
     static let legacyCleanupKey = "legacyResumeKeysRemoved"
@@ -21,7 +26,7 @@ enum LocalHistory {
     @discardableResult
     static func removeLegacyKeysOnce(defaults: UserDefaults = .standard) -> Bool {
         guard !defaults.bool(forKey: legacyCleanupKey) else { return false }
-        defaultsKeys.forEach(defaults.removeObject(forKey:))
+        legacyKeys.forEach(defaults.removeObject(forKey:))
         defaults.set(true, forKey: legacyCleanupKey)
         return true
     }

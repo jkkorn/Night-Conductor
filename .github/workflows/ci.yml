@@ -5,7 +5,51 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  raycast:
+    name: Raycast checks and dependency audit
+    runs-on: macos-15
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: raycast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: raycast/package-lock.json
+      - name: Install the locked tree without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type-check and lint extension source
+        run: |
+          npm run typecheck
+          npm run lint:source
+      - name: Build the extension
+        run: npm run build
+      - name: Check dependency advisories
+        run: npm audit --audit-level=moderate --registry=https://registry.npmjs.org --fetch-retries=1 --fetch-timeout=20000
+
+  packaging:
+    name: Release metadata and guard tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test release verification with synthetic artifacts
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+      - name: Check shell syntax
+        run: |
+          for script in NightConductor/build-app.sh NightConductor/release.sh; do
+            bash -n "$script"
+          done
+
   swift:
     name: Night Conductor app tests
     runs-on: macos-15
@@ -18,7 +62,7 @@ jobs:
   build:
     name: Build app bundle
     runs-on: macos-15
-    needs: [swift]
+    needs: [swift, packaging]
     steps:
       - uses: actions/checkout@v4
       - name: Build release bundle

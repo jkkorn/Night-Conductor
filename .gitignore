@@ -15,3 +15,6 @@ __pycache__/
 
 # Local working files (screenshots, attachments, notes)
 .context/
+
+# gstack tool state (design board server, scratch files)
+.gstack/

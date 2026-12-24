@@ -82,7 +82,7 @@ final class ChildProcessSecurityTests: XCTestCase {
     func testFallbackIDFromAbsurdExpiryDoesNotCrash() throws {
         let block: [String: Any] = ["credits": [["status": "available", "expiresAt": NSNumber(value: 1e300)]]]
         let resets = CodexAccountReader.freeResets(block, now: now)
-        XCTAssertEqual(resets, [FreeReset(id: "codex-0-0", title: "Full reset", expiresAt: nil)])
+        XCTAssertEqual(resets, [FreeReset(id: "codex-0-0", title: "Reset", expiresAt: nil)])
     }
 
     func testFallbackIDUsesThePlausibleExpiry() {

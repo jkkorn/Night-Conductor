@@ -19,25 +19,31 @@ if ! codesign -dvv "$APP" 2>&1 | grep -q "Authority=Developer ID Application"; t
     exit 1
 fi
 
-VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+VERSION=$(python3 ../packaging/release_manifest.py version --app "$APP")
 ZIP="dist/Night-Conductor-$VERSION.zip"
 
 echo "▸ Zipping for notarization…"
-ditto -c -k --keepParent "$APP" "$ZIP"
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
 echo "▸ Submitting to Apple notary service (profile: $PROFILE)…"
 xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --wait
 
 echo "▸ Stapling the ticket…"
 xcrun stapler staple "$APP"
-ditto -c -k --keepParent "$APP" "$ZIP" # re-zip the stapled app for distribution
 
-SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
+echo "▸ Verifying the final signature, ticket and Gatekeeper assessment…"
+codesign --verify --deep --strict --verbose=2 "$APP"
+xcrun stapler validate "$APP"
+spctl --assess --type execute --verbose=2 "$APP"
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP" # re-zip the stapled app for distribution
+
+echo "▸ Verifying the exact ZIP and preparing Homebrew metadata…"
+python3 ../packaging/release_manifest.py verify --app "$APP" --archive "$ZIP" \
+    --cask ../packaging/night-conductor.rb --update-cask
 echo ""
 echo "✓ Notarized release: $PWD/$ZIP"
-echo "  version: $VERSION"
-echo "  sha256:  $SHA"
+echo "  Homebrew metadata prepared in packaging/night-conductor.rb. Nothing has been published."
 echo ""
 echo "Next:"
 echo "  1. gh release create v$VERSION \"$ZIP\" --title \"v$VERSION\" --generate-notes"
-echo "  2. In packaging/night-conductor.rb set: version \"$VERSION\"  and  sha256 \"$SHA\""
+echo "  2. Review and commit packaging/night-conductor.rb, then copy it to the tap."

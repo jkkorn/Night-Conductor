@@ -45,12 +45,12 @@ final class UntrustedInputTests: XCTestCase {
             let at = now.addingTimeInterval(TimeInterval(-9 * 3600 + i * 5 * 60))
             let percent = i.isMultiple(of: 2) ? 0 : 1e-300
             log = log.appending(UsageSample(at: at, percent: percent, resetsAt: usage.weekly.resetsAt),
-                                for: .grok)
+                                for: .grok, now: now)
         }
         for i in 0...12 {
             let at = now.addingTimeInterval(TimeInterval(-3600 + i * 5 * 60))
             log = log.appending(UsageSample(at: at, percent: Double(i * 2), resetsAt: usage.weekly.resetsAt),
-                                for: .grok)
+                                for: .grok, now: now)
         }
         XCTAssertTrue(log.samples(for: .grok).allSatisfy { $0.percent == 0 || $0.percent >= 0.01 })
         assertRendersWithoutCrashing(usage: usage, samples: log.samples(for: .grok))
@@ -70,8 +70,8 @@ final class UntrustedInputTests: XCTestCase {
         XCTAssertEqual(UsageWording.used(.infinity), "0% used")
     }
 
-    /// A hand-edited usage-samples.json with huge percents is clamped on load.
-    func testLoadedSamplesAreReclamped() throws {
+    /// Damaged readings cannot become a fabricated increase on load.
+    func testLoadedSamplesKeepInvalidContinuityBarriers() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("samples-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }
         let base = now.timeIntervalSinceReferenceDate
@@ -82,17 +82,19 @@ final class UntrustedInputTests: XCTestCase {
         let json = #"{"byProvider":{"claude":[\#(samples.joined(separator: ","))],"bogus":[]}}"#
         try Data(json.utf8).write(to: url)
 
-        let log = UsageSampleLog.load(from: url)
-        XCTAssertTrue(log.samples(for: .claude).allSatisfy { (0...100).contains($0.percent) })
+        let log = UsageSampleLog.load(from: url, now: now)
+        XCTAssertTrue(log.samples(for: .claude).allSatisfy {
+            (0...100).contains($0.percent) || $0.percent == UsageSampleLog.invalidPercent
+        })
         XCTAssertEqual(log.samples(for: .claude).count, 13)
         XCTAssertNil(log.byProvider["bogus"])
         let rate = try XCTUnwrap(BurnForecast.recentRate(samples: log.samples(for: .claude), now: now))
-        XCTAssertTrue(rate.isFinite)
+        XCTAssertEqual(rate, 0)
         assertRendersWithoutCrashing(usage: sampleUsage(percent: 100), samples: log.samples(for: .claude))
     }
 
     func testGrokCacheWithDenormalPercentReadsAsZero() throws {
-        let json = #"{"value":{"kind":"present","reading":{"usage":{"percentUsed":1e-300}}}}"#
+        let json = #"{"value":{"kind":"present","reading":{"usage":{"percentUsed":1e-300},"readAtMs":1794604970820}}}"#
         let usage = try XCTUnwrap(GrokBotUsageReader.parse(Data(json.utf8)))
         XCTAssertEqual(usage.weekly.utilization, 0)
     }
@@ -169,11 +171,11 @@ final class UntrustedInputTests: XCTestCase {
 
     func testLegacyKeysRemovedOnce() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "nc.tests.legacy.\(UUID())"))
-        LocalHistory.defaultsKeys.forEach { defaults.set("session title", forKey: $0) }
+        LocalHistory.legacyKeys.forEach { defaults.set("session title", forKey: $0) }
         defaults.set(true, forKey: AlertSettings.burnHotKey)
 
         XCTAssertTrue(LocalHistory.removeLegacyKeysOnce(defaults: defaults))
-        LocalHistory.defaultsKeys.forEach { XCTAssertNil(defaults.object(forKey: $0)) }
+        LocalHistory.legacyKeys.forEach { XCTAssertNil(defaults.object(forKey: $0)) }
         XCTAssertTrue(defaults.bool(forKey: AlertSettings.burnHotKey), "settings are left alone")
 
         defaults.set("again", forKey: "resumeHistory")

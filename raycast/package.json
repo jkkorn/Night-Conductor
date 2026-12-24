@@ -5,29 +5,36 @@
   "description": "Glance at your Claude usage from the menu bar.",
   "icon": "extension-icon.png",
   "author": "jkkorn",
-  "categories": ["Developer Tools"],
+  "categories": [
+    "Developer Tools"
+  ],
   "license": "MIT",
+  "engines": {
+    "node": ">=22.22.2"
+  },
   "commands": [
     {
       "name": "menubar",
       "title": "Claude Usage",
-      "description": "Menu bar: live 5-hour and weekly Claude usage.",
+      "description": "Weekly Claude usage, plus a short-term window when available.",
       "mode": "menu-bar",
       "interval": "10m"
     }
   ],
   "dependencies": {
-    "@raycast/api": "^1.80.0"
+    "@raycast/api": "^2.16.0"
   },
   "devDependencies": {
-    "@raycast/eslint-config": "^1.0.11",
-    "@types/node": "^20.8.10",
-    "@types/react": "^18.3.3",
-    "eslint": "^8.57.0",
+    "@raycast/eslint-config": "^2.2.0",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "eslint": "^10.16.0",
     "prettier": "^3.3.3",
     "typescript": "^5.4.5"
   },
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint:source": "eslint src",
     "build": "ray build",
     "dev": "ray develop",
     "lint": "ray lint",

@@ -19,7 +19,7 @@ enum SafeFile {
     /// The last `maxBytes` of a file (whole file if smaller). Nil for a
     /// symlink, FIFO, device or anything else that isn't a regular file.
     static func readTail(_ url: URL, maxBytes: Int) -> Data? {
-        guard maxBytes >= 0, let (handle, size) = openRegular(url) else { return nil }
+        guard maxBytes >= 0, maxBytes < Int.max, let (handle, size) = openRegular(url) else { return nil }
         defer { try? handle.close() }
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
         guard (try? handle.seek(toOffset: start)) != nil else { return nil }
@@ -30,7 +30,7 @@ enum SafeFile {
     /// anything that isn't a regular file. The checks run on the opened
     /// descriptor, so the file can't be swapped between check and read.
     static func readAll(_ url: URL, maxBytes: Int) -> Data? {
-        guard maxBytes >= 0, let (handle, size) = openRegular(url) else { return nil }
+        guard maxBytes >= 0, maxBytes < Int.max, let (handle, size) = openRegular(url) else { return nil }
         defer { try? handle.close() }
         guard size <= UInt64(maxBytes),
               let data = try? handle.read(upToCount: maxBytes + 1) ?? Data(),
@@ -68,6 +68,23 @@ enum SafeFile {
     static func plausibleReadAt(_ date: Date?, now: Date = Date()) -> Date {
         guard let date, date.timeIntervalSince1970.isFinite else { return now }
         return min(date, now)
+    }
+
+    /// A cached reading needs a real timestamp. Inventing "now" for missing
+    /// or corrupt dates would make an old allowance look freshly checked.
+    static func validatedReadAt(_ date: Date?, now: Date = Date()) -> Date? {
+        guard let date, date.timeIntervalSince1970.isFinite,
+              date.timeIntervalSince1970 > 0,
+              date <= now.addingTimeInterval(5 * 60) else { return nil }
+        return min(date, now)
+    }
+
+    /// JSON booleans bridge to NSNumber too, but are never usage numbers.
+    static func finiteNumber(_ raw: Any?) -> Double? {
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite else { return nil }
+        return number.doubleValue
     }
 
     /// 0...100 at 0.01 resolution. Rounding matters: a denormal like 1e-300

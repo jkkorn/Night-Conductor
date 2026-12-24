@@ -26,17 +26,28 @@ enum PaceStatus: Equatable {
     static let aheadMargin = 10.0
 
     static func of(_ usage: ProviderUsage, _ a: BurnAssessment, now: Date = Date()) -> PaceStatus {
-        if usage.isResetSinceReading { return .resetSinceReading }
+        if usage.isResetSinceReading || (usage.weekly.resetsAt.map { $0 <= now } ?? false) { return .resetSinceReading }
         // An old reading can't support a forecast; say it's old instead.
-        if now.timeIntervalSince(usage.readAt) > UsageSummary.staleAfter { return .stale(usage.readAt) }
+        if usage.isOld(now: now) { return .stale(usage.readAt) }
         // Spent: forecasts and "ease off" are moot until the reset.
         if usage.weekly.utilization >= 100 { return .atLimit }
-        if a.isBurningHot { return .burningHot }
-        if let runOut = a.runsOutAt { return .runsOut(runOut) }
-        guard let even = a.evenPacePercent else { return .unknown }
+        if a.isBurningHot, now.timeIntervalSince(usage.readAt) <= 3600 { return .burningHot }
+        if let runOut = usage.currentRunOut(a.runsOutAt, now: now) { return .runsOut(runOut) }
+        // A forecast that elapsed while the Mac slept needs a new reading.
+        if a.runsOutAt != nil { return .unknown }
         let used = usage.weekly.utilization
+        guard let even = a.evenPacePercent else {
+            return used >= ResetPlanner.nearLimit ? .close : .unknown
+        }
+        // A few hours into a week, "ahead of pace" is noise: 5% against a
+        // nearly empty clock. Judge pace only once there's half a day of it.
+        if let start = usage.windowStart, usage.readAt.timeIntervalSince(start) < BurnForecast.minElapsedForProjection {
+            return .unknown
+        }
         if used > even + aheadMargin { return .ahead }
-        return used > even ? .close : .onPace
+        // Low measured headroom must not sound reassuring, but must also
+        // never downgrade an existing ahead-of-schedule warning above.
+        return used >= ResetPlanner.nearLimit || used > even ? .close : .onPace
     }
 
     /// "use it all by Wednesday at 15:00, about 2 days before it resets".
@@ -48,26 +59,30 @@ enum PaceStatus: Equatable {
         let early = gap >= 36 * 3600
             ? "about \(SafeNumber.int(gap / 86_400)) days"
             : "about \(max(1, SafeNumber.int(gap / 3600))) hours"
-        return "use it all by \(when), \(early) before it resets"
+        return "use it all by \(when), \(early) before it renews"
     }
 
-    func sentence(usage: ProviderUsage, assessment a: BurnAssessment, now: Date = Date()) -> String {
-        let reset = usage.weekly.resetsAt.map { Self.possessiveDay($0, now: now) + " reset" } ?? "the reset"
+    func sentence(usage: ProviderUsage, assessment a: BurnAssessment, now: Date = Date(),
+                  calendar: Calendar = .current) -> String {
+        let renewal = usage.weekly.resetsAt.map { "Renews \(ResetWatch.deadline($0, now: now, calendar: calendar))." }
+        if (self == .ahead || self == .close), usage.weekly.utilization >= ResetPlanner.nearLimit {
+            return "Near the weekly limit: \(UsageWording.used(usage.weekly.utilization))."
+                + (renewal.map { " \($0)" } ?? "")
+        }
         switch self {
         case .atLimit:
             guard let resets = usage.weekly.resetsAt, resets > now else {
-                return "At the weekly limit. It comes back at the reset."
+                return "At the weekly limit. It comes back when the week renews."
             }
-            return "At the weekly limit. It comes back "
-                + "\(resets.formatted(.dateTime.weekday(.wide).hour().minute())), \(ResetWatch.countdown(to: resets, now: now))."
+            return "At the weekly limit. Renews \(ResetWatch.deadline(resets, now: now, calendar: calendar))."
         case .onPace:
-            return "On track. You should reach \(reset) with room to spare."
+            return "On track, with room to spare." + (renewal.map { " \($0)" } ?? "")
         case .ahead:
-            return "Using it faster than the week is passing. Ease off a little to reach \(reset)."
+            return "Using allowance ahead of schedule. Ease off until renewal." + (renewal.map { " \($0)" } ?? "")
         case .runsOut(let date):
             return "At this pace you\u{2019}ll \(Self.runOutPhrase(date, resets: usage.weekly.resetsAt))."
         case .close:
-            return "On track, but close. At this pace you\u{2019}ll use nearly all of it by \(reset)."
+            return "Close: you may use nearly all of this week's allowance." + (renewal.map { " \($0)" } ?? "")
         case .burningHot:
             let recent = a.recentRate.map { "\(SafeNumber.int($0))% used in the last hour" } ?? "a lot used in the last hour"
             let multiple = a.usualRate
@@ -78,18 +93,10 @@ enum PaceStatus: Equatable {
             return "Last reading \(readAt.formatted(.dateTime.weekday(.wide))) at "
                 + "\(readAt.formatted(date: .omitted, time: .shortened)). Open \(usage.source) to refresh."
         case .resetSinceReading:
-            return "Your week reset since \(usage.source) last checked. Open \(usage.source) to refresh."
+            return "Your week renewed since \(usage.source) last checked. Open \(usage.source) to update it."
         case .unknown:
-            return "Learning your pace. Check back in a few hours."
+            return "Not enough information to estimate pace yet."
         }
-    }
-
-    /// "today’s", "tomorrow’s" or "Friday’s".
-    static func possessiveDay(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        if calendar.isDate(date, inSameDayAs: now) { return "today\u{2019}s" }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
-           calendar.isDate(date, inSameDayAs: tomorrow) { return "tomorrow\u{2019}s" }
-        return date.formatted(.dateTime.weekday(.wide)) + "\u{2019}s"
     }
 
     var symbol: String {
@@ -188,14 +195,15 @@ struct BudgetsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Design.m) {
             Text("Your usage").font(.headline)
-            UsageSummaryBanner(rows: rows)
-                .revealOnAppear(index: 0)
+            if state.workRecommendation == nil {
+                UsageSummaryBanner(rows: rows)
+                    .revealOnAppear(index: 0)
+            }
             ForEach(Array(rows.enumerated()), id: \.element.usage.provider) { index, row in
                 let status = PaceStatus.of(row.usage, row.assessment)
                 // Old readings stay one line (the summary already says "out of
                 // date"); only real warnings open up, to keep the popover short.
                 let needsAttention = UsageSummary.urgency(status) >= 2
-                    || UsageSummary.suggestsFreeReset(row.usage)
                 if needsAttention || opened.contains(row.usage.provider) {
                     ProviderBudgetRow(usage: row.usage, assessment: row.assessment,
                                       extras: row.usage.provider == .claude ? claudeExtras : [],
@@ -206,6 +214,7 @@ struct BudgetsSection: View {
                         .revealOnAppear(index: index + 1)
                 }
             }
+            AllowanceScopeNote(providers: state.providers).foregroundStyle(.secondary)
             if !state.otherAITools.isEmpty {
                 Text("Also on this Mac: \(state.otherAITools.joined(separator: ", ")). They don't keep a usage reading we can see.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -229,11 +238,25 @@ struct BudgetsSection: View {
     }
 }
 
+struct AllowanceScopeNote: View {
+    let providers: [ProviderUsage]
+
+    var body: some View {
+        if providers.contains(where: { $0.provider == .chatgpt }),
+           let note = ProviderID.chatgpt.allowanceScopeNote {
+            Text(note).font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(ProviderID.chatgpt.allowanceScopeDetail ?? note)
+                .accessibilityLabel(ProviderID.chatgpt.allowanceScopeDetail ?? note)
+        }
+    }
+}
+
 extension PaceStatus {
     /// Not a warning, but worth reading in full (old or reset readings).
     var isInformational: Bool {
         switch self {
-        case .stale, .resetSinceReading: return true
+        case .stale, .resetSinceReading, .unknown: return true
         default: return false
         }
     }
@@ -262,13 +285,11 @@ struct ProviderBudgetRow: View {
                 ProviderIcon(provider: usage.provider)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 Text(usage.provider.displayName).font(.headline)
-                if let plan = usage.plan {
+                if let plan = usage.plan, !plan.localizedCaseInsensitiveContains(usage.provider.displayName) {
                     Text(plan).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Design.s)
-                if let source = sourceNote {
-                    Text(source).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+
                 if let onCollapse {
                     Button("Hide details", systemImage: "chevron.down", action: onCollapse)
                         .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -294,7 +315,8 @@ struct ProviderBudgetRow: View {
                          isUnknown: usage.isResetSinceReading)
                 ForEach(extras, id: \.0) { name, window in
                     LimitRow(title: name, window: window, tint: ProviderBrand.accent(usage.provider), height: 4,
-                             showsReset: UsageSummary.showsOwnReset(window.resetsAt, weekly: usage.weekly.resetsAt))
+                             showsReset: UsageSummary.showsOwnReset(window.resetsAt, weekly: usage.weekly.resetsAt),
+                             isUnknown: window.resetsAt.map { $0 <= now } ?? false)
                 }
             }
             .opacity(isStale ? 0.55 : 1)
@@ -302,8 +324,7 @@ struct ProviderBudgetRow: View {
             // Free resets live in the Resets card, said once and honestly.
         }
         .glassCard(tint: status.warningTint)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilitySummary)
+        .modifier(BudgetCardAccessibility(summary: accessibilitySummary, onCollapse: onCollapse))
     }
 
     /// Where the number came from, for readings taken from another app's cache.
@@ -316,9 +337,26 @@ struct ProviderBudgetRow: View {
         var text = "\(usage.provider.displayName): \(amount) this week. "
             + status.sentence(usage: usage, assessment: assessment, now: now)
         if let resets = usage.weekly.resetsAt {
-            text += " Resets \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))."
+            text += " Renews \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))."
         }
         return text
+    }
+}
+
+private struct BudgetCardAccessibility: ViewModifier {
+    let summary: String
+    let onCollapse: (() -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onCollapse {
+            content.accessibilityElement(children: .combine)
+                .accessibilityLabel(summary)
+                .accessibilityAction(named: "Hide details") { onCollapse() }
+        } else {
+            content.accessibilityElement(children: .combine)
+                .accessibilityLabel(summary)
+        }
     }
 }
 
@@ -350,7 +388,7 @@ private struct LimitRow: View {
                 GlowBar(value: window.utilization, tint: tint, height: height)
             }
             if showsReset, !isUnknown, let resets = window.resetsAt {
-                Text("Resets \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))")
+                Text("Renews \(resets.formatted(.dateTime.weekday(.wide).hour().minute()))")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

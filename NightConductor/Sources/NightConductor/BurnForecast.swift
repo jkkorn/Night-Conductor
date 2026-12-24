@@ -58,8 +58,8 @@ enum BurnSensitivity: String, CaseIterable, Identifiable, Sendable {
     var explanation: String {
         let t = threshold
         let multiple = t.multiple == t.multiple.rounded() ? "\(Int(t.multiple))x" : "\(t.multiple)x"
-        return "Alerts when an hour's burn hits \(multiple) your usual busy hour "
-            + "(at least \(Int(t.floor))% of the week)."
+        return "Alerts at \(multiple) your usual pace, with at least \(Int(t.floor))% used in an hour. "
+            + "When there’s enough history, we compare the same time on other days."
     }
 }
 
@@ -79,51 +79,52 @@ enum BurnForecast {
     static let runOutWarningLead: TimeInterval = 24 * 3600
 
     static func evenPacePercent(usage: ProviderUsage, now: Date) -> Double? {
-        guard let start = usage.windowStart, usage.windowLength > 0 else { return nil }
-        return SafeFile.clampPercent(now.timeIntervalSince(start) / usage.windowLength * 100)
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart,
+              usage.windowLength > 0 else { return nil }
+        return SafeFile.clampPercent(usage.readAt.timeIntervalSince(start) / usage.windowLength * 100)
     }
 
     /// Percent per hour averaged over the whole window so far (sleep included),
     /// the honest "this week's pace".
     static func averageRate(usage: ProviderUsage, now: Date) -> Double? {
-        guard let start = usage.windowStart else { return nil }
-        let elapsed = now.timeIntervalSince(start)
+        guard usage.canUseForPlanning(now: now), let start = usage.windowStart else { return nil }
+        let elapsed = usage.readAt.timeIntervalSince(start)
         guard elapsed >= minElapsedForProjection else { return nil }
         return usage.weekly.utilization / (elapsed / hour)
     }
 
     static func projectedRunOut(usage: ProviderUsage, now: Date) -> Date? {
         let used = usage.weekly.utilization
-        guard used < 100, let resets = usage.weekly.resetsAt,
-              let rate = averageRate(usage: usage, now: now), rate > 0
+        guard used < 100, let rate = averageRate(usage: usage, now: now), rate > 0
         else { return nil }
-        let runOut = now.addingTimeInterval((100 - used) / rate * hour)
-        return runOut < resets ? runOut : nil
+        let runOut = usage.readAt.addingTimeInterval((100 - used) / rate * hour)
+        return usage.currentRunOut(runOut, now: now)
     }
 
     /// Percent burned over the last hour. Needs ~45 minutes of samples so a
     /// fresh launch doesn't read one tick as a rate. Resets don't count.
     static func recentRate(samples: [UsageSample], now: Date) -> Double? {
         let cutoff = now.addingTimeInterval(-recentLookback)
-        let sorted = samples.filter { $0.at <= now }.sorted { $0.at < $1.at }
-        guard let earliest = sorted.first(where: { $0.at >= cutoff.addingTimeInterval(-maxPairGap) }),
-              now.timeIntervalSince(earliest.at) >= minRecentSpan
-        else { return nil }
+        let sorted = samples.filter { $0.at >= cutoff && $0.at <= now }.sorted { $0.at < $1.at }
+        // Only elapsed time between measurements is observed. One sample
+        // after sleep says nothing about which hour the increase occurred in.
+        guard let first = sorted.first, let last = sorted.last else { return nil }
+        let span = last.at.timeIntervalSince(first.at)
+        guard span >= minRecentSpan else { return nil }
         let burned = zip(sorted, sorted.dropFirst())
-            .filter { $0.1.at > cutoff }
             .reduce(0.0) { $0 + positiveDelta($1.0, $1.1) }
-        let span = min(recentLookback, now.timeIntervalSince(earliest.at))
         return burned / (span / hour)
     }
 
-    /// Your usual burn in an hour you were actually working: sum each
-    /// clock-hour's increase, then average the hours that had any. Idle hours
-    /// and sleep are excluded, so this is "a normal busy hour", not the week's
-    /// average. The last hour is excluded so it can't define its own baseline.
-    static func usualActiveRate(samples: [UsageSample], now: Date) -> Double? {
+    /// Compare a busy morning with other busy mornings. With too few
+    /// comparable days, fall back to all active hours in the previous week.
+    static func usualActiveRate(samples: [UsageSample], now: Date, calendar: Calendar = .current) -> Double? {
         let from = now.addingTimeInterval(-usualLookback)
         let until = now.addingTimeInterval(-recentLookback)
-        let sorted = samples.filter { $0.at >= from && $0.at <= until }.sorted { $0.at < $1.at }
+        let oldest = now.addingTimeInterval(-UsageSampleLog.maxAge)
+        let history = samples.filter { $0.at >= oldest && $0.at <= until }.sorted { $0.at < $1.at }
+        if let rate = comparableHourRate(history, now: now, calendar: calendar) { return rate }
+        let sorted = history.drop(while: { $0.at < from })
         var perHour: [Int: Double] = [:]
         for (a, b) in zip(sorted, sorted.dropFirst()) {
             let delta = positiveDelta(a, b)
@@ -132,6 +133,36 @@ enum BurnForecast {
         }
         guard perHour.count >= minActiveHours else { return nil }
         return perHour.values.reduce(0, +) / Double(perHour.count)
+    }
+
+    /// One vote per earlier day, so a single huge run or more frequent
+    /// polling can't dominate. Match the rolling local hour across DST.
+    private static func comparableHourRate(_ history: [UsageSample], now: Date, calendar: Calendar) -> Double? {
+        guard history.count >= 2 * minActiveHours else { return nil }
+        let weekend = calendar.isDateInWeekend(now)
+        let days = Int(UsageSampleLog.maxAge / 86_400)
+        var remaining = history[...]
+        var rates: [Double] = []
+        for offset in (1...days).reversed() {
+            guard let end = calendar.date(byAdding: .day, value: -offset, to: now),
+                  calendar.isDateInWeekend(end) == weekend else { continue }
+            let start = end.addingTimeInterval(-recentLookback)
+            remaining = remaining.drop(while: { $0.at < start })
+            let window = remaining.prefix(while: { $0.at <= end })
+            guard let first = window.first, let last = window.last,
+                  let renewal = first.resetsAt, renewal > last.at,
+                  last.at.timeIntervalSince(first.at) >= minRecentSpan,
+                  last.percent > first.percent, (0...100).contains(first.percent),
+                  zip(window, window.dropFirst()).allSatisfy({ before, after in
+                      guard let reset = after.resetsAt else { return false }
+                      return reset > last.at && sameWindow(renewal, reset)
+                          && after.at > before.at && after.percent >= before.percent && after.percent <= 100
+                  }) else { continue }
+            rates.append((last.percent - first.percent) * hour / last.at.timeIntervalSince(first.at))
+        }
+        guard rates.count >= minActiveHours else { return nil }
+        rates.sort()
+        return (rates[(rates.count - 1) / 2] + rates[rates.count / 2]) / 2
     }
 
     /// Is the last hour's burn "more than usual"? `recent` and `usual` are
@@ -146,7 +177,16 @@ enum BurnForecast {
 
     static func assess(usage: ProviderUsage, samples: [UsageSample], now: Date,
                        threshold: BurnThreshold = BurnSensitivity.balanced.threshold) -> BurnAssessment {
-        let recent = recentRate(samples: samples, now: now)
+        guard usage.canUseForPlanning(now: now) else { return .unknown }
+        let start = usage.windowStart ?? .distantPast
+        let currentSamples = samples.filter { sample in
+            guard sample.at >= start, sample.at <= usage.readAt else { return false }
+            // Invalid observations must still break continuity after filtering
+            // by renewal; removing them could join their valid neighbors.
+            if !sample.percent.isFinite || !(0...100).contains(sample.percent) { return true }
+            return sameWindow(sample.resetsAt, usage.weekly.resetsAt)
+        }
+        let recent = recentRate(samples: currentSamples, now: now)
         let usual = usualActiveRate(samples: samples, now: now)
         return BurnAssessment(
             evenPacePercent: evenPacePercent(usage: usage, now: now),
@@ -164,7 +204,17 @@ enum BurnForecast {
     /// Usage gained between two consecutive samples. A drop is a reset, not
     /// negative burn; a long gap is unknown, not a spike.
     private static func positiveDelta(_ a: UsageSample, _ b: UsageSample) -> Double {
-        guard b.at.timeIntervalSince(a.at) <= maxPairGap else { return 0 }
+        let span = b.at.timeIntervalSince(a.at)
+        guard span > 0, span <= maxPairGap, (0...100).contains(a.percent),
+              (0...100).contains(b.percent), (a.resetsAt ?? .distantFuture) > b.at,
+              sameWindow(a.resetsAt, b.resetsAt) else { return 0 }
         return max(0, b.percent - a.percent)
+    }
+
+    private static func sameWindow(_ a: Date?, _ b: Date?) -> Bool {
+        // Older history may have no renewal. Compare the known timestamps
+        // with a minute of tolerance for page readings rounded to the minute.
+        guard let a, let b else { return true }
+        return abs(a.timeIntervalSince(b)) <= 60
     }
 }

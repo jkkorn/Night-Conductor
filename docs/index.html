@@ -205,7 +205,7 @@
       <div class="reveal">
         <p class="lead">It started as a tool that resumed my Conductor sessions at night.</p>
         <p>I run a lot of Claude Code sessions at once in <a href="https://conductor.build" style="color:var(--ink)">Conductor</a>, and I kept hitting the limit at midnight. Then Claude and ChatGPT moved to weekly limits, and the problem changed. The week comes back at a fixed moment, some weeks you get a free reset, and free resets expire.</p>
-        <p>So now Night Conductor only reads. It shows where each week stands, when it comes back, and whether you'll run out first. It never starts or resumes a session, and it never redeems a reset for you.</p>
+        <p>So now Night Conductor reads your usage. It shows where each week stands, when it comes back, and whether you'll run out first. If one account is tight, it looks for another that can take the work. Plan a work block to see how another 30 minutes to four hours might affect each meter. Your working hours help it flag overnight renewals before you finish for the day. It never starts or resumes a session, and it never redeems a reset for you.</p>
         <span class="thanks">With thanks to the <a href="https://conductor.build">Conductor</a> team, for the app that started it.</span>
       </div>
     </div>
@@ -221,7 +221,7 @@
       <div class="conn reveal">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
         <h3>Claude</h3>
-        <p>The same numbers <code>/usage</code> shows in Claude Code, read with the token already in your Keychain. Free resets aren't readable: Anthropic only shows them in its own apps, so it links you there.</p>
+        <p>The same numbers <code>/usage</code> shows in Claude Code, read with the token already in your Keychain. Opt in to read free resets from the visible Claude Usage page with macOS Accessibility. Parsed usage and dates stay on your Mac.</p>
       </div>
       <div class="conn reveal">
         <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16"/><path d="M9 3v4"/><path d="M15 3v4"/></svg>
@@ -239,15 +239,15 @@
   <section id="how">
     <div class="reveal">
       <p class="eyebrow">Free resets</p>
-      <h2>Worth exactly what you've used.</h2>
-      <p class="body">Redeem a free reset at 20% and you get 20% back. Redeem it at the limit and you get a whole week. So Night Conductor gives one answer per account.</p>
+      <h2>Keep a reset for when it helps.</h2>
+      <p class="body">A Fable reset restores the part of your weekly allowance spent on Fable. A ChatGPT full reset can change your next renewal. See the deadline for each and decide whether to use it yourself.</p>
     </div>
     <div class="steps">
-      <div class="stp reveal"><h3>Keep it</h3><p>It outlives this week. Nothing to do.</p></div>
-      <div class="stp reveal"><h3>Spend the rest, then redeem</h3><p>It would lapse before you need it. Use what's left (it tells you about how much a day), then redeem before the deadline.</p></div>
+      <div class="stp reveal"><h3>Keep it</h3><p>Your reset will still be usable during work hours after renewal.</p></div>
+      <div class="stp reveal"><h3>Check before you finish work</h3><p>If the reset expires on Sunday, Friday may be your last chance to use it.</p></div>
       <div class="stp reveal"><h3>Use it when you run out</h3><p>At your pace you'll hit the limit first, so that's the moment.</p></div>
-      <div class="stp reveal"><h3>Use it now</h3><p>You're near the limit and one is about to lapse.</p></div>
-      <div class="stp reveal"><h3>At the limit, with days to wait</h3><p>A reset gets you going today instead of waiting for the week. And the day before a free reset would go unused, you get one notification.</p></div>
+      <div class="stp reveal"><h3>Check the expiry</h3><p>The time your week renews and the time a free reset expires can be different.</p></div>
+      <div class="stp reveal"><h3>At the limit, with days to wait</h3><p>A reset gets you going today instead of waiting for the week. You get one reminder during the last scheduled shift, or in the final 24 hours with working hours off.</p></div>
     </div>
   </section>
 
@@ -274,6 +274,20 @@
         <img src="look-agenda.png" alt="Agenda look: monospace list of the week's moments in time order">
         <figcaption>Agenda</figcaption>
       </figure>
+    </div>
+  </section>
+
+  <section id="your-week">
+    <div class="reveal">
+      <p class="eyebrow">Builder profile · coming in 1.3</p>
+      <h2>When do your tools get busy?</h2>
+      <p class="body">Your profile turns 14 days of usage into an hourly chart and a day-by-day view of your tools. See which days all three were active. The private panel shows your biggest days and how often you hit a limit.</p>
+      <p class="body">My AI week compares the same stretch last week when enough readings are available. Preview either Story, then copy or save it. Nothing posts automatically. Prompts, account details and project names stay out.</p>
+      <div style="display:flex;justify-content:center;gap:20px;flex-wrap:wrap;margin:32px auto">
+        <img src="builder-profile.png" width="270" style="max-width:100%;height:auto;border-radius:18px" alt="Demo builder profile with an hourly chart and a row of activity for each tool">
+        <img src="weekly-recap.png" width="270" style="max-width:100%;height:auto;border-radius:18px" alt="Demo My AI week Story comparing measured allowance use with last week">
+      </div>
+      <p class="body" style="text-align:center">Demo data. Your own card only makes comparisons its history supports.</p>
     </div>
   </section>
 

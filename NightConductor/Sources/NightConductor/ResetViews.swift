@@ -1,71 +1,85 @@
 import SwiftUI
 
-/// The next seven days as a strip: a "now" line, and each account's weekly
-/// renewal as a small moon on its day, in that account's color.
+/// The next seven days, one column per day (today first, highlighted).
+/// Each weekly renewal sits in its own day's column as that account's icon
+/// and the time, so there's nothing to interpret: "ChatGPT, Sunday, 11:43".
 struct WeekTimeline: View {
     let rows: [PlannerRow]
     var now = Date()
-    private let span: TimeInterval = 7 * 86_400
+    private var calendar: Calendar { .current }
 
-    private var start: Date { Calendar.current.startOfDay(for: now) }
-
-    private func x(_ date: Date, width: CGFloat) -> CGFloat {
-        CGFloat(min(max(date.timeIntervalSince(start) / span, 0), 1)) * width
+    private var days: [Date] {
+        let start = calendar.startOfDay(for: now)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
     }
 
-    /// Renewals inside the week, left to right. A label that would collide
-    /// with the previous one drops to a second line.
-    private func markers(width: CGFloat) -> [(provider: ProviderID, x: CGFloat, lane: Int)] {
-        let points = rows.compactMap { r -> (ProviderID, CGFloat)? in
-            guard let d = r.usage.weekly.resetsAt, d > now, d.timeIntervalSince(start) < span else { return nil }
-            return (r.usage.provider, x(d, width: width))
-        }.sorted { $0.1 < $1.1 }
-        var out: [(ProviderID, CGFloat, Int)] = []
-        for (p, px) in points {
-            let lane = (out.last.map { px - $0.1 < 46 && $0.2 == 0 } ?? false) ? 1 : 0
-            out.append((p, px, lane))
+    /// What happens on a day: weekly renewals, and the last moment to use
+    /// a free reset (a gift), soonest first.
+    private func events(on day: Date) -> [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] {
+        var out: [(id: String, provider: ProviderID, date: Date, isDeadline: Bool)] = []
+        // (tuple fields are mutable through the array index below)
+        for r in rows {
+            if let d = r.usage.weekly.resetsAt, d > now, calendar.isDate(d, inSameDayAs: day) {
+                out.append(("renew-\(r.usage.provider.rawValue)", r.usage.provider, d, false))
+            }
+            if let d = ResetPlanner.deadline(of: r.advice), d > now, calendar.isDate(d, inSameDayAs: day) {
+                // Same moment as this account's renewal: one icon, badged,
+                // not the same app twice at the same time.
+                if let i = out.firstIndex(where: { $0.provider == r.usage.provider && abs($0.date.timeIntervalSince(d)) < 120 }) {
+                    out[i].isDeadline = true
+                } else {
+                    out.append(("gift-\(r.usage.provider.rawValue)", r.usage.provider, d, true))
+                }
+            }
         }
-        return out.map { (provider: $0.0, x: $0.1, lane: $0.2) }
+        return out.sorted { $0.date < $1.date }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Design.xs) {
-            HStack(spacing: 0) {
-                ForEach(0..<7, id: \.self) { offset in
-                    let day = Calendar.current.date(byAdding: .day, value: offset, to: start) ?? start
-                    Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                        .font(.caption2).bold().tracking(0.5)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .topLeading) {
-                    Capsule().fill(.white.opacity(0.12)).frame(height: 2).offset(y: 9)
-                    Rectangle().fill(.white).frame(width: 2, height: 20)
-                        .shadow(color: .white.opacity(0.7), radius: 3)
-                        .offset(x: x(now, width: w))
-                    ForEach(Array(markers(width: w).enumerated()), id: \.offset) { _, m in
-                        VStack(spacing: 2) {
-                            Image(systemName: "moon.fill").font(.caption)
-                                .foregroundStyle(ProviderBrand.accent(m.provider))
-                            Text(m.provider.displayName).font(.caption2)
-                                .padding(.top, m.lane == 1 ? 12 : 0)
+        HStack(alignment: .top, spacing: 2) {
+            ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                let isToday = index == 0
+                VStack(spacing: 4) {
+                    Text(isToday ? "TODAY" : day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                        .font(.caption2).bold()
+                        .foregroundStyle(isToday ? .primary : .secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    ForEach(events(on: day), id: \.id) { event in
+                        VStack(spacing: 1) {
+                            ZStack(alignment: .bottomTrailing) {
+                                ProviderIcon(provider: event.provider, size: 16)
+                                if event.isDeadline {
+                                    Image(systemName: "gift.fill").font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.orange)
+                                        .padding(1.5).background(.black, in: .circle)
+                                        .offset(x: 5, y: 4)
+                                }
+                            }
+                            Text(event.date.formatted(.dateTime.hour().minute()))
+                                .font(.caption2).monospacedDigit()
+                                .foregroundStyle(event.isDeadline ? Color.orange : .primary)
+                                .lineLimit(1).minimumScaleFactor(0.7)
                         }
-                        .fixedSize()
-                        .offset(x: m.x - 14, y: 2)
                     }
                 }
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .top)
+                .padding(.vertical, 6)
+                .background(isToday ? Color.white.opacity(0.08) : .clear, in: .rect(cornerRadius: 6))
             }
-            .frame(height: 48)
         }
-        .padding(.horizontal, Design.m).padding(.vertical, Design.s)
+        .padding(4)
         .background(.white.opacity(0.04), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rows.compactMap { r in
-            r.usage.weekly.resetsAt.map { "\(r.usage.provider.displayName) resets \($0.formatted(.dateTime.weekday(.wide).hour().minute()))" }
-        }.joined(separator: ". "))
+        .accessibilityLabel({
+            let visible = days.flatMap { events(on: $0) }
+            guard !visible.isEmpty else { return "No upcoming renewals or free reset deadlines this week" }
+            return visible.map { event in
+                let when = event.date.formatted(.dateTime.weekday(.wide).hour().minute())
+                return event.isDeadline
+                    ? "Last moment to use \(event.provider.displayName)'s free reset: \(when)"
+                    : "\(event.provider.displayName) renews \(when)"
+            }.joined(separator: ". ")
+        }())
     }
 }
 
@@ -74,10 +88,8 @@ struct FreeResetsCard: View {
     let rows: [PlannerRow]
     var now = Date()
 
-    /// Accounts worth a line: any with resets, and Claude (whose resets
-    /// exist but can't be read, which is worth saying once).
     private var shown: [PlannerRow] {
-        rows.filter { !$0.usage.freeResets.isEmpty || $0.usage.provider == .claude }
+        rows.filter(FreeResetLine.shown)
     }
 
     var body: some View {
@@ -90,38 +102,69 @@ struct FreeResetsCard: View {
             VStack(alignment: .leading, spacing: Design.m) {
                 ForEach(shown) { row in FreeResetRow(row: row, now: now) }
             }
-            .glassCard(tint: shown.contains { $0.advice.isActionable } ? .orange : nil)
+            .glassCard(tint: shown.contains(where: \.urgent) ? .orange : nil)
         }
     }
 }
 
 struct FreeResetRow: View {
+    @EnvironmentObject private var state: AppState
     let row: PlannerRow
     var now = Date()
 
     var body: some View {
+        let inventory = ResetInventorySummary(resets: row.usage.freeResets, now: now)
         VStack(alignment: .leading, spacing: Design.xs) {
             HStack(spacing: Design.s) {
                 ProviderIcon(provider: row.usage.provider, size: 16)
                 Text(row.usage.provider.displayName).font(.callout).bold()
-                if row.usage.freeResetsAvailable > 0 {
-                    Label("\(row.usage.freeResetsAvailable)", systemImage: "gift.fill")
+                if inventory.count > 0 {
+                    Label(inventory.label, systemImage: "gift.fill")
                         .font(.caption).foregroundStyle(.green)
-                        .accessibilityLabel("\(row.usage.freeResetsAvailable) free resets")
+                        .accessibilityLabel(inventory.accessibilityLabel)
                 }
             }
-            Text(FreeResetLine.text(row, now: now))
+            if let note = inventory.scopeNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(FreeResetLine.text(row, now: now, isScreenshot: state.isScreenshot))
                 .font(.caption)
-                .foregroundStyle(row.advice.isActionable ? Color.orange : .secondary)
+                // A tip reads as a tip; only "act within two days" is warm.
+                .foregroundStyle(row.urgent ? Color.orange : row.wantsAction ? Color.primary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if row.usage.provider == .claude, row.usage.freeResets.isEmpty {
-                Link(destination: UsageSummary.claudeUsagePage) {
-                    Label("Check in Claude", systemImage: "arrow.up.forward.app").font(.caption)
-                }
-                .help("Opens your usage page on claude.ai. Night Conductor never redeems a reset for you.")
-            }
+            if row.usage.provider == .claude { ClaudeResetActions(bonus: row.usage.holidayBonus) }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct ClaudeResetActions: View {
+    @EnvironmentObject private var state: AppState
+    let bonus: ClaudeUsagePage.HolidayBonus?
+
+    var body: some View {
+        if let bonus, state.isScreenshot || ClaudeUsagePage.isEnabled,
+           let offer = FreeResetLine.holiday(bonus) {
+            Label(offer, systemImage: "sparkles")
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: Design.m) {
+            if !state.isScreenshot, ClaudeUsagePage.isEnabled, !ClaudeUsagePage.isTrusted {
+                Button("Allow Accessibility…") {
+                    ClaudeUsagePage.requestAccess()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .controlSize(.small)
+                .help("Allow Night Conductor to check the visible Usage page in the Claude app.")
+            }
+            Link("Check in Claude ↗", destination: UsageSummary.claudeUsagePage)
+                .help("Opens Claude’s usage page in your browser. You choose whether to use a reset.")
+        }
+        .font(.caption)
     }
 }
 
@@ -135,17 +178,18 @@ extension PaceStatus {
         case .ahead: return "Ahead of pace"
         case .stale: return "Old reading"
         case .resetSinceReading: return "Reset since last reading"
-        case .close, .onPace, .unknown: return nil
+        case .unknown: return "Pace unknown"
+        case .close, .onPace: return nil
         }
     }
 }
 
 extension ResetWatch {
-    /// "14h", "2d", "40m": the countdown without "in".
+    /// "14h", "2d 3h", "40m": the countdown without "in".
     static func short(to date: Date?, now: Date = Date()) -> String {
         guard let date else { return "?" }
         let full = countdown(to: date, now: now)
         guard full != "now" else { return "now" }
-        return String(full.dropFirst(3).split(separator: " ").first ?? "")
+        return String(full.dropFirst(3))
     }
 }

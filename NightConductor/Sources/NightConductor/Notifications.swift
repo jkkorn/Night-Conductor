@@ -16,16 +16,23 @@ enum Notifications {
 
     /// "Claude's week reset. You're back to 0% used."
     static func postWeekReset(provider: ProviderID, next: Date?) {
-        let nextText = next.map { " Next reset \($0.formatted(.dateTime.weekday(.wide).hour().minute()))." } ?? ""
+        let nextText = next.map { " Next renewal \($0.formatted(.dateTime.weekday(.wide).hour().minute()))." } ?? ""
         post(id: "night-conductor.reset.\(provider.rawValue)",
-             title: "\(provider.displayName)\u{2019}s week reset",
+             title: "\(provider.displayName)\u{2019}s week renewed",
              body: "Your weekly allowance is fresh again.\(nextText)")
     }
 
-    /// "Use ChatGPT's free reset before Sun 02:14."
-    static func postResetLapse(provider: ProviderID, body: String) {
-        post(id: "night-conductor.lapse.\(provider.rawValue)",
-             title: "\(provider.displayName): a free reset is about to lapse", body: body)
+    /// Called only after checking authorization. Refreshing never prompts.
+    /// Returning means the notification center accepted the request.
+    static func postResetLapse(provider: ProviderID, body: String) async throws {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { throw CancellationError() }
+        let content = UNMutableNotificationContent()
+        content.title = "\(provider.displayName) free reset reminder"
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "night-conductor.lapse.\(provider.rawValue)",
+                                            content: content, trigger: nil)
+        try await UNUserNotificationCenter.current().add(request)
     }
 
     private static func post(id: String, title: String, body: String) {
